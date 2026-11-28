@@ -301,12 +301,22 @@ impl SettingsView {
         if family.is_empty() {
             return;
         }
-        match self.font_target {
-            FontTarget::Editor => self.font_family = family,
-            FontTarget::Interface => self.ui_font_family = family,
-            FontTarget::Terminal => self.terminal_font_family = Some(family),
-        }
+        let slot = match self.font_target {
+            FontTarget::Editor => {
+                self.font_family = family.clone();
+                "Editor"
+            }
+            FontTarget::Interface => {
+                self.ui_font_family = family.clone();
+                "Interface"
+            }
+            FontTarget::Terminal => {
+                self.terminal_font_family = Some(family.clone());
+                "Terminal"
+            }
+        };
         cx.emit(SettingsViewEvent::SettingsChanged);
+        cx.emit(SettingsViewEvent::Notify(format!("{slot} typeface → {family}")));
         cx.notify();
     }
 
@@ -2012,6 +2022,11 @@ impl Render for SettingsView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.category = SettingsCategory::Typography;
+                                        cx.notify();
+                                    }))
                                     .child(
                                         div()
                                             .flex()

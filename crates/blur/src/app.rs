@@ -2435,11 +2435,16 @@ impl Render for AppShell {
                                             .text_color(icon_color)
                                             .child(icon),
                                     )
-                                    .child(badge(cmd.category.clone(), BadgeTone::Neutral, &theme))
+                                    .child(
+                                        div()
+                                            .font_family(theme.mono_font.clone())
+                                            .child(badge(cmd.category.clone(), BadgeTone::Neutral, &theme)),
+                                    )
                                     .child(div().text_size(px(12.5)).child(cmd.title.clone())),
                             )
                             .child(
                                 div()
+                                    .font_family(theme.mono_font.clone())
                                     .text_size(px(10.5))
                                     .text_color(theme.text_muted)
                                     .child(cmd.id.clone()),
@@ -3425,10 +3430,20 @@ fn render_modal_shell(
                                 .text_size(theme.scaled(13.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.accent)
+                                .font_family(theme.mono_font.clone())
                                 .child(prefix.to_string()),
                         )
-                        .child(div().flex_1().child(input))
-                        .child(kbd("esc", theme)),
+                        .child(
+                            div()
+                                .flex_1()
+                                .font_family(theme.mono_font.clone())
+                                .child(input),
+                        )
+                        .child(
+                            div()
+                                .font_family(theme.mono_font.clone())
+                                .child(kbd("esc", theme)),
+                        ),
                 )
                 .child(
                     div()
@@ -3453,7 +3468,11 @@ fn render_modal_shell(
                         .text_size(theme.scaled(11.0))
                         .text_color(theme.text_muted)
                         .child("↑↓ navigate  ·  ↵ select  ·  esc dismiss")
-                        .child(format!("Theme: {}", theme.name)),
+                        .child(
+                            div()
+                                .font_family(theme.mono_font.clone())
+                                .child(format!("Theme: {}", theme.name)),
+                        ),
                 ),
         )
 }
