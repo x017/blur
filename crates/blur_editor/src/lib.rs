@@ -34,8 +34,8 @@ use blur_lsp::{
 use blur_syntax::{InputEdit, LanguageRegistry, Syntax, TsPoint};
 use blur_theme::Theme;
 use gpui::{
-    div, prelude::*, px, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontStyle, FontWeight,
-    HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    div, prelude::*, px, svg, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontStyle,
+    FontWeight, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ScrollDelta, ScrollWheelEvent, StyledText, UnderlineStyle, Window,
 };
 
@@ -1906,7 +1906,20 @@ impl Render for EditorView {
                                                 this.toggle_fold_at(line_idx, cx);
                                             }),
                                         )
-                                        .child(if is_folded { "▸" } else { "▾" })
+                                        .child(
+                                            svg()
+                                                .path(if is_folded {
+                                                    "icons/chevron-right.svg"
+                                                } else {
+                                                    "icons/chevron-down.svg"
+                                                })
+                                                .w(px(9.0))
+                                                .h(px(9.0))
+                                                .text_color(Theme::with_alpha(
+                                                    theme.text_muted,
+                                                    0.5,
+                                                )),
+                                        )
                                 }),
                         )
                         .child(

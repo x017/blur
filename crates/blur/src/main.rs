@@ -6,6 +6,7 @@
 //! utilities, native Markdown/data viewers, and sandboxed Lua extensions.
 
 mod app;
+mod assets;
 mod views;
 
 use std::path::PathBuf;
@@ -48,7 +49,7 @@ fn main() {
         .expect("failed to build Tokio runtime");
     let tokio_handle = tokio_rt.handle().clone();
 
-    Application::new().run(move |cx: &mut App| {
+    Application::new().with_assets(assets::BlurAssets).run(move |cx: &mut App| {
         cx.set_global(theme_registry);
         Theme::set_global(active_theme, cx);
 

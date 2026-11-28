@@ -23,7 +23,7 @@ use blur_lsp::{builtin_server_presets, LspEvent, LspManager, ServerConfig};
 use blur_syntax::LanguageRegistry;
 use blur_theme::{Theme, ThemeRegistry};
 use blur_ui::{
-    badge, button, kbd, list_row, notification_toast, section_label, status_item, BadgeTone,
+    badge, button, icon, kbd, list_row, notification_toast, section_label, status_item, BadgeTone,
     ButtonVariant, NotificationItem, NotificationLevel, TextInput, TextInputEvent,
 };
 use blur_workspace::{list_dir, ListOptions};
@@ -2329,15 +2329,20 @@ impl Render for AppShell {
                             .items_center()
                             .gap(px(7.0))
                             .child(
-                                div()
-                                    .w(px(10.0))
-                                    .text_size(px(10.0))
-                                    .text_color(Theme::with_alpha(theme.text_muted, 0.7))
-                                    .child(if is_dir {
-                                        if is_expanded { "▾" } else { "▸" }
-                                    } else {
-                                        ""
-                                    }),
+                                div().w(px(10.0)).flex().items_center().child(if is_dir {
+                                    icon(
+                                        if is_expanded {
+                                            "chevron-down"
+                                        } else {
+                                            "chevron-right"
+                                        },
+                                        10.0,
+                                        Theme::with_alpha(theme.text_muted, 0.7),
+                                    )
+                                    .into_any_element()
+                                } else {
+                                    div().into_any_element()
+                                }),
                             )
                             .child(icon_el)
                             .child(
@@ -2587,7 +2592,8 @@ impl Render for AppShell {
                         .flat_map(|(i, (cmd, _, _))| {
                             let active = i == self.palette_idx;
                             let cmd_id = cmd.id.clone();
-                            let (icon, icon_color) = command_icon(&cmd.id, &cmd.category, &theme);
+                            let (icon_name, icon_color) =
+                                command_icon(&cmd.id, &cmd.category, &theme);
                             let hint = key_hints.get(&cmd.id).cloned();
                             let row_bg = theme.surface_elevated;
                             let mut out: Vec<gpui::Stateful<gpui::Div>> = Vec::new();
@@ -2641,12 +2647,11 @@ impl Render for AppShell {
                                                 gpui::transparent_black()
                                             }),
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(px(15.0))
-                                            .text_color(if active { theme.accent } else { icon_color })
-                                            .child(icon),
-                                    )
+                                    .child(icon(
+                                        icon_name,
+                                        15.0,
+                                        if active { theme.accent } else { icon_color },
+                                    ))
                                     .child(
                                         div()
                                             .flex_1()
@@ -2875,12 +2880,7 @@ impl Render for AppShell {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(theme.warning)
-                                            .child("▸"),
-                                    )
+                                    .child(icon("chevron-right", 11.0, theme.warning)),
                                     .child(
                                         div()
                                             .text_size(theme.scaled(12.0))
@@ -3466,75 +3466,55 @@ fn blame_age(unix: i64) -> String {
     }
 }
 
+/// Lucide icon name (see `crates/blur/assets/icons`) + tint for a command.
 fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui::Hsla) {
     match id {
-        "workspace.new_file" | "workspace.open_file" => ("✎", theme.accent),
-        "workspace.file_finder" | "workspace.project_search" => ("⌕", theme.accent),
-        "workspace.open_folder" => ("▤", theme.warning),
-        "workspace.open_workspace" | "workspace.new_workspace" => ("⊞", theme.warning),
-        "workspace.theme_selector" => ("◐", theme.accent_secondary),
-        "workspace.command_palette" => ("◈", theme.accent),
-        "workspace.toggle_sidebar" | "workspace.toggle_panel" => ("≡", theme.text_secondary),
-        "workspace.toggle_terminal" | "workspace.new_terminal" => ("▸", theme.success),
-        "workspace.open_settings" | "workspace.view_settings" => ("⚙", theme.text_muted),
-        "workspace.zen_mode" => ("◉", theme.text_secondary),
-        "workspace.view_editor" => ("✎", theme.accent),
-        "workspace.view_git" => ("⎇", theme.success),
-        "workspace.view_lsp" => ("∿", theme.success),
-        "workspace.view_utilities" => ("✦", theme.warning),
-        "workspace.quit" => ("✕", theme.error),
+        "workspace.new_file" | "workspace.open_file" => ("file-plus", theme.accent),
+        "workspace.file_finder" | "workspace.project_search" => ("search", theme.accent),
+        "workspace.open_folder" => ("folder-open", theme.warning),
+        "workspace.open_workspace" | "workspace.new_workspace" => ("layout-dashboard", theme.warning),
+        "workspace.theme_selector" => ("palette", theme.accent_secondary),
+        "workspace.command_palette" => ("command", theme.accent),
+        "workspace.toggle_sidebar" | "workspace.toggle_panel" => ("panel-left", theme.text_secondary),
+        "workspace.toggle_terminal" | "workspace.new_terminal" => ("terminal", theme.success),
+        "workspace.open_settings" | "workspace.view_settings" => ("settings", theme.text_muted),
+        "workspace.zen_mode" => ("focus", theme.text_secondary),
+        "workspace.view_editor" => ("code", theme.accent),
+        "workspace.view_git" => ("git-branch", theme.success),
+        "workspace.view_lsp" => ("plug", theme.success),
+        "workspace.view_utilities" => ("wrench", theme.warning),
+        "workspace.quit" => ("x", theme.error),
         "editor.increase_font_size" | "editor.decrease_font_size" | "editor.reset_font_size" => {
-            ("A", theme.accent)
+            ("type", theme.accent)
         }
-        _ if id.starts_with("editor.") => ("✎", theme.accent),
-        _ if id.starts_with("git.") => ("⎇", theme.success),
-        _ if id.starts_with("task.") => ("▷", theme.warning),
-        _ if id.starts_with("workspace.") => ("◈", theme.accent),
+        _ if id.starts_with("editor.") => ("pencil", theme.accent),
+        _ if id.starts_with("git.") => ("git-branch", theme.success),
+        _ if id.starts_with("task.") => ("play", theme.warning),
+        _ if id.starts_with("workspace.") => ("layout-dashboard", theme.accent),
         _ => match category {
-            "Editor" => ("✎", theme.accent),
-            "Git" => ("⎇", theme.success),
-            "Tasks" => ("▷", theme.warning),
-            "Workspace" => ("◈", theme.accent),
-            _ => ("◈", theme.text_muted),
+            "Editor" => ("file-text", theme.accent),
+            "Git" => ("git-branch", theme.success),
+            "Tasks" => ("play", theme.warning),
+            "Workspace" => ("layout-dashboard", theme.accent),
+            _ => ("command", theme.text_muted),
         },
     }
 }
 
-fn render_folder_icon(expanded: bool, theme: &Theme) -> gpui::Div {
+fn render_folder_icon(expanded: bool, theme: &Theme) -> gpui::Svg {
     let color = if expanded {
         theme.accent
     } else {
         Theme::with_alpha(theme.text_muted, 0.75)
     };
-    div()
-        .w(px(13.0))
-        .h(px(11.0))
-        .flex()
-        .flex_col()
-        .justify_end()
-        .child(
-            div()
-                .w(px(6.0))
-                .h(px(2.5))
-                .rounded_tl(px(1.5))
-                .rounded_tr(px(1.5))
-                .bg(color),
-        )
-        .child(
-            div()
-                .w(px(13.0))
-                .h(px(8.0))
-                .rounded_tr(px(2.0))
-                .rounded_bl(px(2.0))
-                .rounded_br(px(2.0))
-                .when(expanded, |d| {
-                    d.border_1().border_color(color).bg(Theme::with_alpha(color, 0.2))
-                })
-                .when(!expanded, |d| d.bg(color)),
-        )
+    icon(
+        if expanded { "folder-open" } else { "folder" },
+        13.0,
+        color,
+    )
 }
 
-fn render_file_icon(name: &str, active: bool, theme: &Theme) -> gpui::Div {
+fn render_file_icon(name: &str, active: bool, theme: &Theme) -> gpui::Svg {
     let ext = Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -3551,20 +3531,13 @@ fn render_file_icon(name: &str, active: bool, theme: &Theme) -> gpui::Div {
             _ => Theme::with_alpha(theme.text_muted, 0.7),
         }
     };
-    div()
-        .w(px(11.0))
-        .h(px(13.0))
-        .rounded(px(2.0))
-        .border_1()
-        .border_color(color)
-        .bg(Theme::with_alpha(color, 0.12))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .items_center()
-        .gap(px(1.5))
-        .child(div().w(px(5.0)).h(px(1.0)).bg(color))
-        .child(div().w(px(5.0)).h(px(1.0)).bg(color))
+    let glyph = match ext {
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" => "file-code",
+        "toml" | "yaml" | "yml" | "json" => "braces",
+        "md" | "txt" => "file-text",
+        _ => "file",
+    };
+    icon(glyph, 12.0, color)
 }
 
 fn render_modal_shell(
