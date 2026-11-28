@@ -1805,7 +1805,7 @@ impl Render for EditorView {
                                     .w(if is_block_cursor {
                                         px(approx_char_w.max(7.5))
                                     } else {
-                                        px(2.0)
+                                        px(1.5)
                                     })
                                     .h(px(line_height_px - 6.0))
                                     .bg(if is_block_cursor {

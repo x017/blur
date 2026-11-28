@@ -133,6 +133,11 @@ pub struct AppShell {
     next_notif_id: u64,
     /// Set once the Django / django-stubs setup hint has been shown this session.
     django_hinted: bool,
+    /// True after the first render has given the shell root keyboard focus.
+    focus_bootstrapped: bool,
+    /// Set when an overlay closes on a path without a `Window` handle (the
+    /// palette-input Escape subscription); the next render returns focus.
+    restore_focus: bool,
 }
 
 impl Focusable for AppShell {
@@ -371,6 +376,9 @@ impl AppShell {
             }
             TextInputEvent::Escape => {
                 this.overlay = OverlayMode::None;
+                // No `Window` handle in this subscription — hand focus back on
+                // the next render so shortcut keystrokes keep working.
+                this.restore_focus = true;
                 cx.notify();
             }
             TextInputEvent::Submit(_) => {
@@ -449,6 +457,8 @@ impl AppShell {
             notifications: Vec::new(),
             next_notif_id: 1,
             django_hinted: false,
+            focus_bootstrapped: false,
+            restore_focus: false,
         };
 
         shell.rebuild_tree();
@@ -2068,6 +2078,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
 
         if ks.key == "escape" && self.overlay != OverlayMode::None {
             self.overlay = OverlayMode::None;
+            // The palette input held focus; hand it back to the shell so the
+            // next shortcut keystroke still reaches on_key_down.
+            window.focus(&self.focus_handle);
             cx.notify();
             return;
         }
@@ -2163,6 +2176,16 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::global(cx).clone();
         window.set_rem_size(px(16.0 * theme.ui_scale));
+        // First paint: nothing holds keyboard focus yet, so shortcut keystrokes
+        // (⌘K, ⌘⇧P …) are dropped until the user clicks — focus the shell root.
+        if !self.focus_bootstrapped {
+            self.focus_bootstrapped = true;
+            window.focus(&self.focus_handle);
+        }
+        if self.restore_focus {
+            self.restore_focus = false;
+            window.focus(&self.focus_handle);
+        }
         let active_ed = self.tabs.get(self.active_tab).cloned();
 
         let (
@@ -2543,67 +2566,118 @@ impl Render for AppShell {
             OverlayMode::CommandPalette => {
                 let q = self.palette_input.read(cx).value().to_string();
                 let matches = self.commands.fuzzy_search(&q);
-                let items: Vec<_> = matches
-                    .iter()
-                    .take(12)
-                    .enumerate()
-                    .map(|(i, (cmd, _, _))| {
-                        let active = i == self.palette_idx;
-                        let cmd_id = cmd.id.clone();
-                        let (icon, icon_color) = command_icon(&cmd.id, &cmd.category, &theme);
-                        list_row(("pal-cmd", i), active, &theme)
-                            .h(px(34.0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.overlay = OverlayMode::None;
-                                    this.run_command(&cmd_id, cx);
-                                }),
-                            )
-                            .child(
+                // First keyboard hint per command (Stitch: kbd caps on every row).
+                let nav_mode = self.config.settings().editor.navigation_mode;
+                let mac = cfg!(target_os = "macos");
+                let mut key_hints: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+                for spec in blur_core::keymap::default_bindings_for_platform(nav_mode, mac) {
+                    key_hints
+                        .entry(spec.command)
+                        .or_insert_with(|| blur_core::keymap::display_keys(&spec.keys, mac));
+                }
+                let mut items: Vec<_> = Vec::new();
+                let mut seen: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                items.extend(
+                    matches
+                        .iter()
+                        .take(12)
+                        .enumerate()
+                        .flat_map(|(i, (cmd, _, _))| {
+                            let active = i == self.palette_idx;
+                            let cmd_id = cmd.id.clone();
+                            let (icon, icon_color) = command_icon(&cmd.id, &cmd.category, &theme);
+                            let hint = key_hints.get(&cmd.id).cloned();
+                            let row_bg = theme.surface_elevated;
+                            let mut out: Vec<gpui::Stateful<gpui::Div>> = Vec::new();
+                            // Section header before the first row of each category.
+                            if seen.insert(cmd.category.clone()) {
+                                out.push(
+                                    div()
+                                        .id(("pal-cat", i))
+                                        .px(theme.scaled(10.0))
+                                        .pt(theme.scaled(8.0))
+                                        .pb(theme.scaled(3.0))
+                                        .text_size(theme.scaled(10.0))
+                                        .text_color(theme.text_muted)
+                                        .child(cmd.category.clone()),
+                                );
+                            }
+                            out.push(
                                 div()
+                                    .id(("pal-cmd", i))
+                                    .h(px(30.0))
+                                    .px(px(10.0))
+                                    .rounded(px(4.0))
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
-                                    // Tinted icon chip (Stitch command-palette glyphs)
+                                    .gap(px(9.0))
+                                    .bg(if active { row_bg } else { gpui::transparent_black() })
+                                    .border_1()
+                                    .border_color(if active {
+                                        Theme::with_alpha(theme.accent, 0.20)
+                                    } else {
+                                        gpui::transparent_black()
+                                    })
+                                    .hover(move |s| s.bg(row_bg))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.overlay = OverlayMode::None;
+                                            window.focus(&this.focus_handle);
+                                            this.run_command(&cmd_id, cx);
+                                        }),
+                                    )
+                                    // Left indicator bar (active = accent).
                                     .child(
                                         div()
-                                            .w(px(18.0))
-                                            .h(px(18.0))
-                                            .rounded(px(4.0))
-                                            .bg(Theme::with_alpha(icon_color, 0.14))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(icon_color)
+                                            .w(px(3.0))
+                                            .h(px(12.0))
+                                            .rounded(px(1.5))
+                                            .bg(if active {
+                                                theme.accent
+                                            } else {
+                                                gpui::transparent_black()
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(15.0))
+                                            .text_color(if active { theme.accent } else { icon_color })
                                             .child(icon),
                                     )
                                     .child(
                                         div()
-                                            .font_family(theme.mono_font.clone())
-                                            .child(badge(cmd.category.clone(), BadgeTone::Neutral, &theme)),
+                                            .flex_1()
+                                            .text_size(px(12.5))
+                                            .text_color(if active {
+                                                theme.text
+                                            } else {
+                                                theme.text_secondary
+                                            })
+                                            .child(cmd.title.clone()),
                                     )
-                                    .child(div().text_size(px(12.5)).child(cmd.title.clone())),
-                            )
-                            .child(
-                                div()
-                                    .font_family(theme.mono_font.clone())
-                                    .text_size(px(10.5))
-                                    .text_color(theme.text_muted)
-                                    .child(cmd.id.clone()),
-                            )
-                    })
-                    .collect();
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .child(cmd.id.clone()),
+                                    )
+                                    .child(div().when_some(hint, |d, k| d.child(kbd(&k, &theme)))),
+                            );
+                            out
+                        }),
+                );
 
                 Some(render_modal_shell(
                     ">",
                     self.palette_input.clone(),
                     items,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2634,9 +2708,10 @@ impl Render for AppShell {
                             .px(px(12.0))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
+                                cx.listener(move |this, _, window, cx| {
                                     this.apply_theme(&name, cx);
                                     this.overlay = OverlayMode::None;
+                                    window.focus(&this.focus_handle);
                                 }),
                             )
                             .child(
@@ -2676,8 +2751,9 @@ impl Render for AppShell {
                     self.palette_input.clone(),
                     items,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2703,8 +2779,9 @@ impl Render for AppShell {
                     self.palette_input.clone(),
                     rows,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2730,8 +2807,9 @@ impl Render for AppShell {
                     self.palette_input.clone(),
                     rows,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2756,8 +2834,9 @@ impl Render for AppShell {
                     self.palette_input.clone(),
                     rows,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2816,8 +2895,9 @@ impl Render for AppShell {
                     self.palette_input.clone(),
                     rows,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2846,8 +2926,9 @@ impl Render for AppShell {
                     self.palette_input.clone(),
                     rows,
                     &theme,
-                    cx.listener(|this, _, _, cx| {
+                    cx.listener(|this, _, window, cx| {
                         this.overlay = OverlayMode::None;
+                        window.focus(&this.focus_handle);
                         cx.notify();
                     }),
                 ))
@@ -2891,21 +2972,12 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    // Left: 3 subtle dots + BLUR + src / file
+                    // Left: BLUR mark + src / file
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(14.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(5.0)).bg(theme.border_strong))
-                                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(5.0)).bg(theme.border_strong))
-                                    .child(div().w(px(10.0)).h(px(10.0)).rounded(px(5.0)).bg(theme.border_strong)),
-                            )
                             .child(
                                 div()
                                     .text_size(px(11.0))
@@ -2974,7 +3046,7 @@ impl Render for AppShell {
                                     .child(label)
                             })),
                     ))
-                    // Right: ⌘P / ⌘K shortcut pill + circular theme switcher button
+                    // Right: ⌘K shortcut pill
                     // Customizable: quick actions (Settings → Tabs & Page Navigation)
                     .when(ui_cfg.top_bar_quick_actions, |d| d.child(
                         div()
@@ -3003,32 +3075,6 @@ impl Render for AppShell {
                                         }),
                                     )
                                     .child("⌘K"),
-                            )
-                            .child(
-                                div()
-                                    .id("hdr-theme")
-                                    .w(px(30.0))
-                                    .h(px(30.0))
-                                    .rounded(px(15.0))
-                                    .bg(theme.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.on_accent)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.open_overlay(
-                                                OverlayMode::ThemeSwitcher,
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .child("◐"),
                             ),
                     )),
             )
@@ -3365,7 +3411,18 @@ impl Render for AppShell {
                     ),
             )
             // Floating Modal Overlay
-            .when_some(overlay_el, |d, el| d.child(el))
+            .when_some(overlay_el, |d, el| {
+                // Overlays (command palette, theme switcher, dialogs) render in
+                // the EDITOR typeface — not the interface font the shell root
+                // carries — so the palette matches the buffer's typography.
+                let s = self.config.settings();
+                let font = if s.editor.font_family.trim().is_empty() {
+                    theme.mono_font.clone()
+                } else {
+                    s.editor.font_family.clone()
+                };
+                d.child(div().font_family(font).child(el))
+            })
             // Toast Notification Stack
             .when(!self.notifications.is_empty(), |d| {
                 d.child(
@@ -3517,6 +3574,7 @@ fn render_modal_shell(
     theme: &Theme,
     on_dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
+    let row_count = rows.len();
     div()
         .id("modal-scrim")
         .absolute()
@@ -3536,6 +3594,14 @@ fn render_modal_shell(
                 .absolute()
                 .inset_0()
                 .bg(Theme::with_alpha(theme.canvas, 0.6)),
+        )
+        // Second, lighter frost veil — stacks toward the Stitch "blurred" look
+        // (GPUI has no backdrop-filter; layered translucency is the closest we get).
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(Theme::with_alpha(theme.surface_panel, 0.22)),
         )
         .child(
             div()
@@ -3575,20 +3641,10 @@ fn render_modal_shell(
                                 .text_size(theme.scaled(13.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.accent)
-                                .font_family(theme.mono_font.clone())
                                 .child(prefix.to_string()),
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .font_family(theme.mono_font.clone())
-                                .child(input),
-                        )
-                        .child(
-                            div()
-                                .font_family(theme.mono_font.clone())
-                                .child(kbd("esc", theme)),
-                        ),
+                        .child(div().flex_1().child(input))
+                        .child(kbd("esc", theme)),
                 )
                 .child(
                     div()
@@ -3612,12 +3668,19 @@ fn render_modal_shell(
                         .justify_between()
                         .text_size(theme.scaled(11.0))
                         .text_color(theme.text_muted)
-                        .child("↑↓ navigate  ·  ↵ select  ·  esc dismiss")
                         .child(
                             div()
-                                .font_family(theme.mono_font.clone())
-                                .child(format!("Theme: {}", theme.name)),
-                        ),
+                                .flex()
+                                .items_center()
+                                .gap(theme.scaled(8.0))
+                                .child(kbd("↑↓", theme))
+                                .child("navigate")
+                                .child(kbd("↵", theme))
+                                .child("select")
+                                .child(kbd("esc", theme))
+                                .child("dismiss"),
+                        )
+                        .child(format!("{} actions", row_count)),
                 ),
         )
 }

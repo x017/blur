@@ -721,7 +721,19 @@ impl ConfigStore {
             format!("failed to write user config {}", self.user_path.display())
         })?;
 
-        self.reload()
+        let errors_before = self.errors().len();
+        self.reload()?;
+        // A reload that recorded NEW errors (bad value types, unparseable layers)
+        // leaves `settings` untouched — report that instead of claiming success,
+        // otherwise callers push stale values to live views with no signal.
+        // Pre-existing workspace/user parse errors are ignored here: they did
+        // not come from this write.
+        if self.errors().len() > errors_before {
+            if let Some(err) = self.errors().last() {
+                return Err(anyhow!(err.clone()));
+            }
+        }
+        Ok(())
     }
 
     /// Returns parse or validation errors encountered during the most recent load/reload.
