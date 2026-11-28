@@ -18,7 +18,7 @@ use blur_buffer::Buffer;
 use blur_core::{CommandRegistry, ConfigStore};
 use blur_editor::{EditorEvent, EditorView, GutterChangeKind};
 use blur_extensions::{EditorContext, ExtensionHost, HostRequest, Permission};
-use blur_git::{GitRepo, HeadInfo, LineChangeKind};
+use blur_git::{BlameLine, GitRepo, HeadInfo, LineChangeKind};
 use blur_lsp::{builtin_server_presets, LspEvent, LspManager, ServerConfig};
 use blur_syntax::LanguageRegistry;
 use blur_theme::{Theme, ThemeRegistry};
@@ -116,6 +116,10 @@ pub struct AppShell {
     // Git summary for status bar
     git_head: HeadInfo,
     git_changes: usize,
+
+    // Inline blame (git.show_inline_blame): discovered repo + per-file cache.
+    git_repo: Option<GitRepo>,
+    blame_cache: Option<(PathBuf, Vec<BlameLine>)>,
 
     // Overlays
     overlay: OverlayMode,
@@ -224,6 +228,7 @@ impl AppShell {
         let git_view = cx.new(|cx| GitView::new(&workspace_root, cx));
         let git_head = git_view.read(cx).head_info().clone();
         let git_changes = git_view.read(cx).change_count();
+        let git_repo = GitRepo::discover(&workspace_root).ok();
         cx.subscribe(&git_view, |this, _, ev: &GitViewEvent, cx| match ev {
             GitViewEvent::Notification(msg) => {
                 this.push_notification(msg.clone(), NotificationLevel::Info, cx);
@@ -231,6 +236,8 @@ impl AppShell {
             GitViewEvent::StatusRefreshed(head, count) => {
                 this.git_head = head.clone();
                 this.git_changes = *count;
+                this.blame_cache = None;
+                this.refresh_inline_blame(cx);
                 cx.notify();
             }
         })
@@ -410,6 +417,8 @@ impl AppShell {
             tree_handle: ScrollHandle::new(),
             git_head,
             git_changes,
+            git_repo,
+            blame_cache: None,
             overlay: OverlayMode::None,
             palette_input,
             palette_idx: 0,
@@ -588,6 +597,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 this.cursor_line = *line;
                 this.cursor_col = *col;
                 this.cursor_count = *cursor_count;
+                if this.tabs.get(this.active_tab) == Some(ed) {
+                    this.refresh_inline_blame(cx);
+                }
                 cx.notify();
             }
             EditorEvent::OpenLocation { path, line, .. } => {
@@ -598,6 +610,15 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 this.push_notification(msg.clone(), NotificationLevel::Info, cx);
             }
             EditorEvent::Saved(saved_path) => {
+                if this
+                    .blame_cache
+                    .as_ref()
+                    .map(|(p, _)| p == saved_path)
+                    .unwrap_or(false)
+                {
+                    this.blame_cache = None;
+                }
+                this.refresh_inline_blame(cx);
                 this.git_view.update(cx, |g, cx| g.refresh(cx));
                 let _ = this.extension_host.emit(
                     "file_saved",
@@ -660,6 +681,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             if let Some(line) = goto_line {
                 self.tabs[idx].update(cx, |ed, cx| ed.goto_line(line, 0, cx));
             }
+            self.refresh_inline_blame(cx);
             cx.notify();
             return;
         }
@@ -709,6 +731,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
 
                 self.tabs.push(entity);
                 self.active_tab = self.tabs.len() - 1;
+                self.refresh_inline_blame(cx);
                 let _ = self.extension_host.emit(
                     "file_opened",
                     serde_json::json!({ "path": path.display().to_string() }),
@@ -1112,6 +1135,47 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         }
     }
 
+    /// Pushes the inline-blame ghost for the active editor's cursor line.
+    fn refresh_inline_blame(&mut self, cx: &mut Context<Self>) {
+        let (git_enabled, show) = {
+            let s = self.config.settings();
+            (s.git.enabled, s.git.show_inline_blame)
+        };
+        let Some(tab) = self.tabs.get(self.active_tab).cloned() else {
+            return;
+        };
+        if !git_enabled || !show {
+            tab.update(cx, |ed, cx| ed.set_inline_blame(None, cx));
+            return;
+        }
+        let Some(path) = tab.read(cx).path().map(Path::to_path_buf) else {
+            tab.update(cx, |ed, cx| ed.set_inline_blame(None, cx));
+            return;
+        };
+        let line = tab.read(cx).cursor_point().line;
+        let blame = self.blame_for_line(&path, line);
+        tab.update(cx, |ed, cx| ed.set_inline_blame(blame, cx));
+    }
+
+    /// Cached per-file blame lookup for a 0-based buffer line.
+    fn blame_for_line(&mut self, path: &Path, line0: usize) -> Option<(usize, String)> {
+        let stale = self
+            .blame_cache
+            .as_ref()
+            .map(|(p, _)| p != path)
+            .unwrap_or(true);
+        if stale {
+            let entries = self.git_repo.as_ref()?.blame(path).ok()?;
+            self.blame_cache = Some((path.to_path_buf(), entries));
+        }
+        let (_, entries) = self.blame_cache.as_ref()?;
+        let e = entries.iter().find(|e| e.line == line0 + 1)?;
+        Some((
+            line0,
+            format!("{} · {} · {}", e.author, blame_age(e.time), e.commit_short),
+        ))
+    }
+
     /// Applies a full settings patch from the Settings view: persists every value
     /// to the layered config in a single write, pushes editor settings to open
     /// tabs, and refreshes dependent views (tree, LSP clients, status bar).
@@ -1218,6 +1282,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             th.density = density;
             Theme::set_global(th, cx);
         }
+        self.refresh_inline_blame(cx);
 
         // Push editor settings to every open tab.
         let ed = self.config.settings().editor.clone();
@@ -1315,6 +1380,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         self.git_view.update(cx, |g, cx| g.set_root(&root, cx));
         self.git_head = self.git_view.read(cx).head_info().clone();
         self.git_changes = self.git_view.read(cx).change_count();
+        self.git_repo = GitRepo::discover(&root).ok();
+        self.blame_cache = None;
+        self.refresh_inline_blame(cx);
         let lsp_manager = self.lsp_manager.clone();
         let lsp_root = root.clone();
         self.lsp_view = cx.new(move |cx| LspView::new(lsp_manager, &lsp_root, cx));
@@ -1369,6 +1437,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             self.subscribe_editor(&entity, cx);
             self.tabs.push(entity);
             self.active_tab = self.tabs.len() - 1;
+            self.refresh_inline_blame(cx);
             self.mode = WorkspaceMode::Editor;
             cx.notify();
             return;
@@ -1700,6 +1769,24 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                     self.terminal_view = Some(tv);
                 }
             }
+            "git.blame" => {
+                let next = !self.config.settings().git.show_inline_blame;
+                let _ = self
+                    .config
+                    .set_user_value("git.show_inline_blame", toml::Value::Boolean(next));
+                self.settings_view
+                    .update(cx, |sv, cx| sv.sync_from_store(&self.config, cx));
+                self.refresh_inline_blame(cx);
+                self.push_notification(
+                    if next {
+                        "Inline blame enabled".to_string()
+                    } else {
+                        "Inline blame disabled".to_string()
+                    },
+                    NotificationLevel::Info,
+                    cx,
+                );
+            }
             "workspace.zen_mode" => {
                 self.zen_mode = !self.zen_mode;
                 let next = !self.zen_mode;
@@ -1757,16 +1844,19 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                         self.active_tab = self.tabs.len().saturating_sub(1);
                     }
                 }
+                self.refresh_inline_blame(cx);
             }
             "editor.next_tab" => {
                 if !self.tabs.is_empty() {
                     self.active_tab = (self.active_tab + 1) % self.tabs.len();
                 }
+                self.refresh_inline_blame(cx);
             }
             "editor.prev_tab" => {
                 if !self.tabs.is_empty() {
                     self.active_tab = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
                 }
+                self.refresh_inline_blame(cx);
             }
             "editor.find" => {
                 if let Some(tab) = self.tabs.get(self.active_tab).cloned() {
@@ -3147,6 +3237,28 @@ impl Render for AppShell {
 }
 
 /// Glyph + tint for a command-palette row (Stitch icon-per-command treatment).
+/// Compact relative age for inline blame ("just now", "5m ago", "3h ago", ...).
+fn blame_age(unix: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let d = (now - unix).max(0);
+    if d < 60 {
+        "just now".to_string()
+    } else if d < 3600 {
+        format!("{}m ago", d / 60)
+    } else if d < 86_400 {
+        format!("{}h ago", d / 3600)
+    } else if d < 2_592_000 {
+        format!("{}d ago", d / 86_400)
+    } else if d < 31_536_000 {
+        format!("{}mo ago", d / 2_592_000)
+    } else {
+        format!("{}y ago", d / 31_536_000)
+    }
+}
+
 fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui::Hsla) {
     match id {
         "workspace.new_file" | "workspace.open_file" => ("✎", theme.accent),
