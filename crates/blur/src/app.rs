@@ -2880,7 +2880,7 @@ impl Render for AppShell {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(icon("chevron-right", 11.0, theme.warning)),
+                                    .child(icon("chevron-right", 11.0, theme.warning))
                                     .child(
                                         div()
                                             .text_size(theme.scaled(12.0))
