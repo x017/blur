@@ -2013,6 +2013,7 @@ impl Render for SettingsView {
                             .gap(px(10.0))
                             .child(
                                 div()
+                                    .id("set-core-typeface-card")
                                     .flex_1()
                                     .p(px(12.0))
                                     .rounded(px(8.0))
