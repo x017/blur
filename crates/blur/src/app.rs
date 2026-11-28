@@ -12,7 +12,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use blur_buffer::Buffer;
 use blur_core::{CommandRegistry, ConfigStore};
@@ -1551,6 +1554,26 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         cx.notify();
     }
 
+    /// Closes the tab at `idx`, saving it first when dirty. Shared by the
+    /// `editor.close_tab` command, the tab bar's × button, and middle-click.
+    fn close_tab_at(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        if let Some(tab) = self.tabs.get(idx).cloned() {
+            if tab.read(cx).is_dirty() {
+                let _ = tab.update(cx, |ed, cx| ed.save(cx));
+            }
+        }
+        self.tabs.remove(idx);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len().saturating_sub(1);
+        } else if self.active_tab > idx {
+            self.active_tab -= 1;
+        }
+        self.refresh_inline_blame(cx);
+    }
+
     fn push_notification(
         &mut self,
         message: String,
@@ -1984,20 +2007,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                     let _ = tab.update(cx, |ed, cx| ed.save(cx));
                 }
             }
-            "editor.close_tab" => {
-                if !self.tabs.is_empty() {
-                    if let Some(tab) = self.tabs.get(self.active_tab).cloned() {
-                        if tab.read(cx).is_dirty() {
-                            let _ = tab.update(cx, |ed, cx| ed.save(cx));
-                        }
-                    }
-                    self.tabs.remove(self.active_tab);
-                    if self.active_tab >= self.tabs.len() {
-                        self.active_tab = self.tabs.len().saturating_sub(1);
-                    }
-                }
-                self.refresh_inline_blame(cx);
-            }
+            "editor.close_tab" => self.close_tab_at(self.active_tab, cx),
             "editor.next_tab" => {
                 if !self.tabs.is_empty() {
                     self.active_tab = (self.active_tab + 1) % self.tabs.len();
@@ -2233,6 +2243,124 @@ impl Render for AppShell {
             )
         };
 
+        // File tab bar: one chip per open buffer so multiple files stay visible
+        // and reachable (click to switch, × or middle-click to close).
+        let tab_strip_el: Option<gpui::AnyElement> = if self.tabs.is_empty() {
+            None
+        } else {
+            let mut tab_els: Vec<_> = Vec::new();
+            for (i, tab) in self.tabs.iter().enumerate() {
+                let r = tab.read(cx);
+                let title = r.title();
+                let dirty = r.is_dirty();
+                let active = i == self.active_tab;
+                let close_idx = i;
+                // Shared flag so the tab's click handler can tell whether the
+                // press started on its × close button (which closes first).
+                let pressed_close = Arc::new(AtomicBool::new(false));
+                let flag_for_activate = pressed_close.clone();
+                tab_els.push(
+                    div()
+                        .id(("file-tab", i))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(10.0))
+                        .h(px(30.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(if active {
+                            theme.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .bg(if active {
+                            Theme::with_alpha(theme.accent, 0.14)
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .hover(|s| s.bg(theme.surface_elevated))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if !flag_for_activate.load(Ordering::Relaxed) {
+                                    if i < this.tabs.len() {
+                                        this.active_tab = i;
+                                        this.refresh_inline_blame(cx);
+                                    }
+                                }
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Middle,
+                            cx.listener(move |this, _, _, cx| {
+                                this.close_tab_at(close_idx, cx);
+                            }),
+                        )
+                        .child(render_file_icon(&title, active, &theme).flex_shrink_0())
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(11.5))
+                                .text_color(if active {
+                                    theme.text
+                                } else {
+                                    theme.text_secondary
+                                })
+                                .child(if title.chars().count() > 28 {
+                                    format!(
+                                        "{}\u{2026}",
+                                        title.chars().take(27).collect::<String>()
+                                    )
+                                } else {
+                                    title
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(2.0))
+                                .cursor_pointer()
+                                .opacity(if dirty { 1.0 } else { 0.45 })
+                                .child(
+                                    div()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, _, cx| {
+                                                pressed_close.store(true, Ordering::Relaxed);
+                                                this.close_tab_at(close_idx, cx);
+                                            }),
+                                        )
+                                        .child(if dirty {
+                                            div()
+                                                .w(px(6.0))
+                                                .h(px(6.0))
+                                                .rounded(px(3.0))
+                                                .bg(theme.warning)
+                                        } else {
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_muted)
+                                                .child("\u{00d7}")
+                                        }),
+                                ),
+                        ),
+                );
+            }
+            Some(
+                div()
+                    .w_full()
+                    .px(px(8.0))
+                    .pt(px(4.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .children(tab_els)
+                    .into_any_element(),
+            )
+        };
+
         // Customizable header: only tabs enabled in Settings → Tabs & Page Navigation.
         let ui_cfg = self.config.settings().ui.clone();
         let nav_tabs: Vec<(WorkspaceMode, &str, &str)> = [
@@ -2329,7 +2457,12 @@ impl Render for AppShell {
                             .items_center()
                             .gap(px(7.0))
                             .child(
-                                div().w(px(10.0)).flex().items_center().child(if is_dir {
+                                div()
+                                    .w(px(10.0))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(if is_dir {
                                     icon(
                                         if is_expanded {
                                             "chevron-down"
@@ -2344,9 +2477,10 @@ impl Render for AppShell {
                                     div().into_any_element()
                                 }),
                             )
-                            .child(icon_el)
+                            .child(icon_el.flex_shrink_0())
                             .child(
                                 div()
+                                    .flex_1()
                                     .text_size(theme.scaled(12.5))
                                     .font_weight(if is_active {
                                         FontWeight::MEDIUM
@@ -2534,6 +2668,9 @@ impl Render for AppShell {
                                     }),
                             ),
                     )
+                    // File tab bar: one chip per open buffer so multiple files
+                    // stay visible and reachable.
+                    .when_some(tab_strip_el, |d, el| d.child(el))
                     // Editor + optional native viewer split
                     .child(
                         div()
@@ -2651,7 +2788,8 @@ impl Render for AppShell {
                                         icon_name,
                                         15.0,
                                         if active { theme.accent } else { icon_color },
-                                    ))
+                                    )
+                                    .flex_shrink_0())
                                     .child(
                                         div()
                                             .flex_1()
@@ -2880,9 +3018,13 @@ impl Render for AppShell {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(icon("chevron-right", 11.0, theme.warning))
+                                    .child(
+                                        icon("chevron-right", 11.0, theme.warning)
+                                            .flex_shrink_0()
+                                    )
                                     .child(
                                         div()
+                                            .flex_1()
                                             .text_size(theme.scaled(12.0))
                                             .text_color(theme.text_secondary)
                                             .child(recent.display().to_string()),

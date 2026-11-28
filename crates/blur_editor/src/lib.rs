@@ -1895,6 +1895,7 @@ impl Render for EditorView {
                             div()
                                 .id(("fold-btn", line_idx))
                                 .w(px(10.0))
+                                .flex_shrink_0()
                                 .text_size(px(10.0))
                                 .text_color(Theme::with_alpha(theme.text_muted, 0.5))
                                 .when(is_foldable, |d| {
