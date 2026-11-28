@@ -130,6 +130,8 @@ impl CommandRegistry {
             // Tasks
             ("task.run", "Run Task", "Tasks"),
             ("task.run_test", "Run Test", "Tasks"),
+            // Python / Django
+            ("python.install_django_stubs", "Install django-stubs (Django types)", "Python"),
         ];
 
         for &(id, title, category) in builtins {

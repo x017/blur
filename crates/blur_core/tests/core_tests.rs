@@ -254,6 +254,7 @@ fn command_registry_defaults_and_fuzzy_search() {
         "git.blame",
         "task.run",
         "task.run_test",
+        "python.install_django_stubs",
     ];
     for id in required {
         assert!(reg.get(id).is_some(), "missing canonical command: {id}");

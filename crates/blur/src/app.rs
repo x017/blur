@@ -80,6 +80,8 @@ pub struct AppShell {
     commands: CommandRegistry,
     lang_registry: Arc<LanguageRegistry>,
     lsp_manager: LspManager,
+    /// Tokio runtime handle for background jobs (pip installs, etc.).
+    tokio_handle: tokio::runtime::Handle,
     extension_host: ExtensionHost,
 
     // Layout state
@@ -129,6 +131,8 @@ pub struct AppShell {
     // Notifications
     notifications: Vec<NotificationItem>,
     next_notif_id: u64,
+    /// Set once the Django / django-stubs setup hint has been shown this session.
+    django_hinted: bool,
 }
 
 impl Focusable for AppShell {
@@ -174,7 +178,26 @@ impl AppShell {
                 lsp_configs.push(cfg);
             }
         }
-        let lsp_manager = LspManager::new(tokio_handle, lsp_configs);
+        // Django: aim the Python servers at the project virtualenv so
+        // django-stubs (model fields, ORM managers) resolves from site-packages.
+        if blur_lsp::detect_django(&workspace_root) {
+            if let Some(venv) = blur_lsp::find_project_venv(&workspace_root) {
+                if let Some(name) = venv.file_name() {
+                    let venv_name = name.to_string_lossy().into_owned();
+                    let settings = serde_json::json!({
+                        "python": { "venvPath": ".", "venv": venv_name }
+                    });
+                    for cfg in &mut lsp_configs {
+                        if (cfg.name == "pyright" || cfg.name == "basedpyright")
+                            && cfg.settings.is_none()
+                        {
+                            cfg.settings = Some(settings.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let lsp_manager = LspManager::new(tokio_handle.clone(), lsp_configs);
 
         // Load Lua extensions from workspace `extensions/` and `~/.config/blur/extensions/`
         let ext_dirs = vec![
@@ -392,6 +415,7 @@ impl AppShell {
             commands,
             lang_registry,
             lsp_manager,
+            tokio_handle,
             extension_host,
             mode: WorkspaceMode::Editor,
             sidebar_visible: true,
@@ -424,6 +448,7 @@ impl AppShell {
             palette_idx: 0,
             notifications: Vec::new(),
             next_notif_id: 1,
+            django_hinted: false,
         };
 
         shell.rebuild_tree();
@@ -531,6 +556,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             shell.active_tab = 0;
         }
 
+        shell.maybe_hint_django(cx);
         shell
     }
 
@@ -1401,6 +1427,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
 
         blur_workspace::persistence::push_recent(&root);
 
+        self.django_hinted = false;
+        self.maybe_hint_django(cx);
+
         self.mode = WorkspaceMode::Editor;
         self.push_notification(
             format!("Opened workspace {}", root.display()),
@@ -1721,6 +1750,119 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         }
     }
 
+    /// One-shot workspace hint: Django projects need `django-stubs` for model
+    /// field / ORM completion, and a Python language server on PATH to deliver it.
+    fn maybe_hint_django(&mut self, cx: &mut Context<Self>) {
+        if self.django_hinted {
+            return;
+        }
+        let root = self.workspace_root.clone();
+        if !blur_lsp::detect_django(&root) {
+            return;
+        }
+        self.django_hinted = true;
+        let has_server = blur_lsp::find_executable("basedpyright-langserver").is_some()
+            || blur_lsp::find_executable("pyright-langserver").is_some();
+        if !has_server {
+            self.push_notification(
+                "Django project detected — no Python language server on PATH. Run `pip install basedpyright` for model/ORM completion.".into(),
+                NotificationLevel::Info,
+                cx,
+            );
+            return;
+        }
+        let stubs_installed = blur_lsp::find_project_venv(&root)
+            .map(|venv| blur_lsp::django_stubs_installed(&venv))
+            .unwrap_or(false);
+        if !stubs_installed {
+            self.push_notification(
+                "Django project detected — model and ORM types need django-stubs. Run 'Python: Install django-stubs' from the command palette.".into(),
+                NotificationLevel::Info,
+                cx,
+            );
+        }
+    }
+
+    /// Installs `django-stubs` into the project venv (or the user Python) and
+    /// restarts any running Python language server so the stubs take effect.
+    fn install_django_stubs(&mut self, cx: &mut Context<Self>) {
+        let root = self.workspace_root.clone();
+        if !blur_lsp::detect_django(&root) {
+            self.push_notification(
+                "No Django project detected in this workspace.".into(),
+                NotificationLevel::Info,
+                cx,
+            );
+            return;
+        }
+        let venv = blur_lsp::find_project_venv(&root);
+        let python = match &venv {
+            Some(v) if blur_lsp::venv_python(v).exists() => blur_lsp::venv_python(v),
+            _ => PathBuf::from(if cfg!(windows) { "python" } else { "python3" }),
+        };
+        let target = match &venv {
+            Some(v) if python.starts_with(v) => format!("the project venv ({})", v.display()),
+            _ => "your Python environment".to_string(),
+        };
+        self.push_notification(
+            format!("Installing django-stubs into {target}…"),
+            NotificationLevel::Info,
+            cx,
+        );
+        let handle = self.tokio_handle.clone();
+        cx.spawn(async move |this, cx| {
+            let result = handle
+                .spawn(async move {
+                    tokio::process::Command::new(&python)
+                        .args([
+                            "-m",
+                            "pip",
+                            "install",
+                            "--upgrade",
+                            "django-stubs",
+                            "django-stubs-ext",
+                        ])
+                        .current_dir(&root)
+                        .output()
+                        .await
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| match result {
+                Ok(Ok(out)) if out.status.success() => {
+                    shell.push_notification(
+                        "django-stubs installed — restarting the Python language server.".into(),
+                        NotificationLevel::Success,
+                        cx,
+                    );
+                    for name in ["basedpyright", "pyright"] {
+                        shell.lsp_manager.restart(name);
+                    }
+                }
+                Ok(Ok(out)) => {
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    let lines: Vec<&str> = stderr.lines().rev().take(3).collect();
+                    let tail: Vec<&str> = lines.into_iter().rev().collect();
+                    shell.push_notification(
+                        format!("pip install failed: {}", tail.join(" · ")),
+                        NotificationLevel::Error,
+                        cx,
+                    );
+                }
+                Ok(Err(err)) => shell.push_notification(
+                    format!("pip failed to start: {err}"),
+                    NotificationLevel::Error,
+                    cx,
+                ),
+                Err(err) => shell.push_notification(
+                    format!("pip task failed: {err}"),
+                    NotificationLevel::Error,
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
     fn run_command(&mut self, id: &str, cx: &mut Context<Self>) {
         match id {
             "workspace.new_file" => {
@@ -1888,6 +2030,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             }
             "editor.reset_font_size" => self.set_font_size(13.5, cx),
             "workspace.quit" => cx.quit(),
+            "python.install_django_stubs" => {
+                self.install_django_stubs(cx);
+            }
             other => {
                 // Delegate to Lua extension host if registered by an extension
                 if let Err(err) = self.extension_host.run_command(other) {
