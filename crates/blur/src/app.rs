@@ -39,7 +39,7 @@ use crate::views::file_finder::{FileFinderEvent, FileFinderView, FinderMode};
 use crate::views::git_view::{GitView, GitViewEvent};
 use crate::views::lsp_view::LspView;
 use crate::views::settings_view::{SettingsPatch, SettingsView, SettingsViewEvent};
-use crate::views::terminal_view::{TerminalProfile, TerminalView};
+use crate::views::terminal_view::{TerminalEvent, TerminalProfile, TerminalView};
 use crate::views::theme_studio_view::{ThemeStudioEvent, ThemeStudioView};
 use crate::views::utilities_view::UtilitiesView;
 use crate::views::viewer_pane;
@@ -141,6 +141,11 @@ pub struct AppShell {
     /// Set when an overlay closes on a path without a `Window` handle (the
     /// palette-input Escape subscription); the next render returns focus.
     restore_focus: bool,
+    /// Overlay/terminal/finder focus requests raised from subscription
+    /// callbacks (which have no `Window` access); applied at the top of `render`.
+    pending_overlay_focus: bool,
+    pending_terminal_focus: bool,
+    pending_finder_focus: bool,
 }
 
 impl Focusable for AppShell {
@@ -462,6 +467,9 @@ impl AppShell {
             django_hinted: false,
             focus_bootstrapped: false,
             restore_focus: false,
+            pending_overlay_focus: false,
+            pending_terminal_focus: false,
+            pending_finder_focus: false,
         };
 
         shell.rebuild_tree();
@@ -647,6 +655,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             }
             EditorEvent::Notification(msg) => {
                 this.push_notification(msg.clone(), NotificationLevel::Info, cx);
+            }
+            EditorEvent::GlobalShortcut { key, shift, alt } => {
+                this.handle_global_shortcut(&key, shift, alt, cx);
             }
             EditorEvent::Saved(saved_path) => {
                 if this
@@ -1524,6 +1535,23 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
     }
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_terminal_state(cx);
+        if self.terminal_visible {
+            if let Some(tv) = &self.terminal_view {
+                tv.read(cx).focus(window);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Terminal toggle without a `Window`; focus is deferred to render.
+    fn toggle_terminal_deferred(&mut self, cx: &mut Context<Self>) {
+        self.toggle_terminal_state(cx);
+        self.pending_terminal_focus = true;
+        cx.notify();
+    }
+
+    fn toggle_terminal_state(&mut self, cx: &mut Context<Self>) {
         self.terminal_visible = !self.terminal_visible;
         if !self.terminal_visible {
             // Closing (via toggle or shortcut) releases the PTY so the next
@@ -1536,14 +1564,14 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             let font = self.terminal_font();
             let size = self.terminal_font_size();
             tv.update(cx, |t, cx| t.set_font(font, size, cx));
-            tv.read(cx).focus(window);
+            cx.subscribe(&tv, |this, _, ev: &TerminalEvent, cx| match ev {
+                TerminalEvent::GlobalShortcut { key, shift, alt } => {
+                    this.handle_global_shortcut(key, *shift, *alt, cx);
+                }
+            })
+            .detach();
             self.terminal_view = Some(tv);
-        } else if self.terminal_visible {
-            if let Some(tv) = &self.terminal_view {
-                tv.read(cx).focus(window);
-            }
         }
-        cx.notify();
     }
 
     fn open_overlay(&mut self, mode: OverlayMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -1551,6 +1579,16 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         self.palette_idx = 0;
         self.palette_input.update(cx, |inp, cx| inp.clear(cx));
         self.palette_input.read(cx).focus(window);
+        cx.notify();
+    }
+
+    /// Overlay open without a `Window` (subscription callbacks can't access
+    /// one). Focus is deferred to the next render pass.
+    fn open_overlay_deferred(&mut self, mode: OverlayMode, cx: &mut Context<Self>) {
+        self.overlay = mode;
+        self.palette_idx = 0;
+        self.palette_input.update(cx, |inp, cx| inp.clear(cx));
+        self.pending_overlay_focus = true;
         cx.notify();
     }
 
@@ -2096,88 +2134,92 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         }
 
         if primary {
-            match ks.key.as_str() {
-                "k" => {
-                    self.open_overlay(OverlayMode::CommandPalette, window, cx);
-                    return;
-                }
-                "n" if !shift => {
-                    self.open_overlay(OverlayMode::NewFile, window, cx);
-                    return;
-                }
-                "o" if !shift => {
-                    self.open_overlay(OverlayMode::OpenFolder, window, cx);
-                    return;
-                }
-                // Font size: Ctrl+= / Ctrl++ up, Ctrl+- down, Ctrl+0 reset.
-                // Hold Alt for the UI scale equivalents (Ctrl+Alt+= / - / 0).
-                "=" | "+" => {
-                    if ks.modifiers.alt {
-                        let next = Theme::global(cx).ui_scale + 0.1;
-                        self.set_ui_scale(next, cx);
-                    } else {
-                        let cur = self.config.settings().editor.font_size;
-                        self.set_font_size(cur + 0.5, cx);
-                    }
-                    return;
-                }
-                "-" => {
-                    if ks.modifiers.alt {
-                        let next = Theme::global(cx).ui_scale - 0.1;
-                        self.set_ui_scale(next, cx);
-                    } else {
-                        let cur = self.config.settings().editor.font_size;
-                        self.set_font_size(cur - 0.5, cx);
-                    }
-                    return;
-                }
-                "0" => {
-                    if ks.modifiers.alt {
-                        self.set_ui_scale(1.0, cx);
-                    } else {
-                        self.set_font_size(13.5, cx);
-                    }
-                    return;
-                }
-                "p" if shift => {
-                    self.open_overlay(OverlayMode::CommandPalette, window, cx);
-                    return;
-                }
-                "p" if !shift => {
-                    self.mode = WorkspaceMode::FileFinder;
-                    self.file_finder
-                        .update(cx, |ff, cx| ff.set_mode(FinderMode::Files, window, cx));
-                    cx.notify();
-                    return;
-                }
-                "f" if shift => {
-                    self.mode = WorkspaceMode::FileFinder;
-                    self.file_finder.update(cx, |ff, cx| {
-                        ff.set_mode(FinderMode::ProjectSearch, window, cx)
-                    });
-                    cx.notify();
-                    return;
-                }
-                "b" => {
-                    let next = !self.sidebar_visible;
-                    self.set_sidebar_visible(next, cx);
-                    return;
-                }
-                "`" => {
-                    self.toggle_terminal(window, cx);
-                    return;
-                }
-                "," => {
-                    self.mode = WorkspaceMode::Settings;
-                    cx.notify();
-                    return;
-                }
-                "q" => {
-                    cx.quit();
-                    return;
-                }
-                _ => {}
+            self.handle_global_shortcut(ks.key.as_str(), shift, ks.modifiers.alt, cx);
+            return;
+        }
+    }
+}
+
+impl AppShell {
+    /// Runs the shell's primary-modifier shortcuts. Shared by the shell's own
+    /// `on_key_down` and the `GlobalShortcut` events forwarded from the editor
+    /// and terminal, so shortcuts work no matter which view holds focus.
+    fn handle_global_shortcut(
+        &mut self,
+        key: &str,
+        shift: bool,
+        alt: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match key {
+            "k" => {
+                self.open_overlay_deferred(OverlayMode::CommandPalette, cx);
             }
+            "n" if !shift => {
+                self.open_overlay_deferred(OverlayMode::NewFile, cx);
+            }
+            "o" if !shift => {
+                self.open_overlay_deferred(OverlayMode::OpenFolder, cx);
+            }
+            // Font size: Ctrl+= / Ctrl++ up, Ctrl+- down, Ctrl+0 reset.
+            // Hold Alt for the UI scale equivalents (Ctrl+Alt+= / - / 0).
+            "=" | "+" => {
+                if alt {
+                    let next = Theme::global(cx).ui_scale + 0.1;
+                    self.set_ui_scale(next, cx);
+                } else {
+                    let cur = self.config.settings().editor.font_size;
+                    self.set_font_size(cur + 0.5, cx);
+                }
+            }
+            "-" => {
+                if alt {
+                    let next = Theme::global(cx).ui_scale - 0.1;
+                    self.set_ui_scale(next, cx);
+                } else {
+                    let cur = self.config.settings().editor.font_size;
+                    self.set_font_size(cur - 0.5, cx);
+                }
+            }
+            "0" => {
+                if alt {
+                    self.set_ui_scale(1.0, cx);
+                } else {
+                    self.set_font_size(13.5, cx);
+                }
+            }
+            "p" if shift => {
+                self.open_overlay_deferred(OverlayMode::CommandPalette, cx);
+            }
+            "p" if !shift => {
+                self.mode = WorkspaceMode::FileFinder;
+                self.file_finder
+                    .update(cx, |ff, cx| ff.set_mode_no_focus(FinderMode::Files, cx));
+                self.pending_finder_focus = true;
+                cx.notify();
+            }
+            "f" if shift => {
+                self.mode = WorkspaceMode::FileFinder;
+                self.file_finder
+                    .update(cx, |ff, cx| ff.set_mode_no_focus(FinderMode::ProjectSearch, cx));
+                self.pending_finder_focus = true;
+                cx.notify();
+            }
+            "b" => {
+                let next = !self.sidebar_visible;
+                self.set_sidebar_visible(next, cx);
+            }
+            "`" => {
+                self.toggle_terminal_deferred(cx);
+            }
+            "," => {
+                self.mode = WorkspaceMode::Settings;
+                cx.notify();
+            }
+            "q" => {
+                cx.quit();
+            }
+            _ => {}
         }
     }
 }
@@ -2195,6 +2237,27 @@ impl Render for AppShell {
         if self.restore_focus {
             self.restore_focus = false;
             window.focus(&self.focus_handle);
+        }
+        // Deferred focus from subscription-driven shortcuts (no Window there).
+        if self.pending_overlay_focus {
+            self.pending_overlay_focus = false;
+            if self.overlay != OverlayMode::None {
+                self.palette_input.read(cx).focus(window);
+            }
+        }
+        if self.pending_terminal_focus {
+            self.pending_terminal_focus = false;
+            if self.terminal_visible {
+                if let Some(tv) = &self.terminal_view {
+                    tv.read(cx).focus(window);
+                }
+            }
+        }
+        if self.pending_finder_focus {
+            self.pending_finder_focus = false;
+            if self.mode == WorkspaceMode::FileFinder {
+                self.file_finder.update(cx, |ff, cx| ff.focus_query(window, cx));
+            }
         }
         let active_ed = self.tabs.get(self.active_tab).cloned();
 

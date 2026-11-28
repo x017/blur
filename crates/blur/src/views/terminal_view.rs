@@ -6,9 +6,9 @@ use std::time::Duration;
 use blur_terminal::{encode_key, TermColor, Terminal, TerminalOptions};
 use blur_theme::Theme;
 use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, FocusHandle, Focusable, FontStyle,
-    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta, ScrollWheelEvent,
-    Window,
+    div, prelude::*, px, rgb, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
+    FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta,
+    ScrollWheelEvent, Window,
 };
 
 /// A native GPUI terminal emulator view.
@@ -38,6 +38,17 @@ pub struct TerminalProfile {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
 }
+
+/// Events emitted by [`TerminalView`].
+#[derive(Debug, Clone)]
+pub enum TerminalEvent {
+    /// A primary-modifier keystroke the terminal did not handle, forwarded to
+    /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
+    /// terminal holds focus.
+    GlobalShortcut { key: String, shift: bool, alt: bool },
+}
+
+impl EventEmitter<TerminalEvent> for TerminalView {}
 
 impl TerminalView {
     pub fn new(cwd: PathBuf, profile: TerminalProfile, cx: &mut Context<Self>) -> Self {
@@ -75,7 +86,9 @@ impl TerminalView {
             Ok(term) => {
                 self.terminal = Some(term);
                 self.error = None;
-                // Poll terminal snapshot at ~30fps while alive
+                // Poll terminal snapshot at ~30fps while alive. When the shell
+                // exits, drop the dead terminal so the view shows "Terminal
+                // closed." instead of a frozen, cursorless buffer.
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
@@ -84,7 +97,14 @@ impl TerminalView {
                         let keep_going = this
                             .update(cx, |view, cx| {
                                 cx.notify();
-                                view.terminal.as_ref().map(|t| t.is_alive()).unwrap_or(false)
+                                match view.terminal.as_ref() {
+                                    Some(t) if t.is_alive() => true,
+                                    Some(_) => {
+                                        view.terminal = None;
+                                        false
+                                    }
+                                    None => false,
+                                }
                             })
                             .unwrap_or(false);
                         if !keep_going {
@@ -123,6 +143,18 @@ impl TerminalView {
                 term.paste(&text);
                 cx.notify();
             }
+            return;
+        }
+
+        // Forward shell global shortcuts (palette, finder, scale, quit) to the
+        // shell instead of writing them to the PTY.
+        let primary_mod = ks.modifiers.control || ks.modifiers.platform;
+        if primary_mod && is_shell_global_key(&ks.key) {
+            cx.emit(TerminalEvent::GlobalShortcut {
+                key: ks.key.clone(),
+                shift: ks.modifiers.shift,
+                alt: ks.modifiers.alt,
+            });
             return;
         }
 
@@ -194,6 +226,15 @@ impl TerminalView {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
+}
+
+/// Keys the app shell handles globally with a primary modifier. The terminal
+/// forwards these to the shell instead of sending them to the PTY.
+fn is_shell_global_key(key: &str) -> bool {
+    matches!(
+        key,
+        "k" | "n" | "o" | "p" | "f" | "b" | "`" | "," | "q" | "=" | "+" | "-" | "0"
+    )
 }
 
 fn resolve_term_color(color: TermColor, theme: &Theme, is_bg: bool) -> Hsla {

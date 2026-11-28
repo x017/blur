@@ -182,6 +182,13 @@ impl FileFinderView {
         cx.notify();
     }
 
+    /// Focuses the query input without changing mode. Called from the shell's
+    /// deferred-focus path (render has a `Window`; subscription callbacks don't).
+    pub fn focus_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query_input.read(cx).focus(window);
+        cx.notify();
+    }
+
     /// Switches finder mode without taking keyboard focus (usable from commands).
     pub fn set_mode_no_focus(&mut self, mode: FinderMode, cx: &mut Context<Self>) {
         self.mode = mode;

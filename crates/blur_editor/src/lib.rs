@@ -76,6 +76,10 @@ pub enum EditorEvent {
     RequestCodeActions { line: u32, character: u32, diagnostics: Vec<Diagnostic> },
     RequestFormat { tab_size: u32, insert_spaces: bool },
     Notification(String),
+    /// A primary-modifier keystroke the editor did not handle, forwarded to
+    /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
+    /// editor holds focus.
+    GlobalShortcut { key: String, shift: bool, alt: bool },
 }
 
 /// Native GPUI code editor entity.
@@ -552,6 +556,12 @@ impl EditorView {
     }
 
     fn maybe_auto_complete(&mut self, inserted: &str, cx: &mut Context<Self>) {
+        // Markdown is prose: the marksman LSP returns table/heading snippets
+        // that show up as ghost-text completions while typing. Skip autocomplete
+        // entirely for markdown buffers.
+        if self.language_name() == "markdown" {
+            return;
+        }
         let trigger_char = matches!(inserted, "." | ":" | ">");
         let (_, prefix) = identifier_prefix_at(&self.buffer, self.selections.primary().head);
         if trigger_char || (self.lsp_client.is_some() && !prefix.is_empty()) || prefix.len() >= 2 {
@@ -1118,14 +1128,16 @@ impl EditorView {
                     return;
                 }
                 "space" => {
-                    self.refresh_completion_candidates();
-                    self.show_completions = !self.candidates.is_empty();
-                    let pos = self.buffer.char_to_lsp(self.selections.primary().head);
-                    cx.emit(EditorEvent::RequestCompletion {
-                        line: pos.line,
-                        character: pos.character,
-                    });
-                    cx.notify();
+                    if self.language_name() != "markdown" {
+                        self.refresh_completion_candidates();
+                        self.show_completions = !self.candidates.is_empty();
+                        let pos = self.buffer.char_to_lsp(self.selections.primary().head);
+                        cx.emit(EditorEvent::RequestCompletion {
+                            line: pos.line,
+                            character: pos.character,
+                        });
+                        cx.notify();
+                    }
                     return;
                 }
                 "i" if shift => {
@@ -1136,7 +1148,23 @@ impl EditorView {
                     });
                     return;
                 }
-                _ => {}
+                _ => {
+                    // Forward unhandled primary-modifier keys to the shell so
+                    // global shortcuts (palette, finder, scale, quit) work while
+                    // the editor holds focus. Only in Standard mode — Vim/Emacs/
+                    // Helix own the ctrl-letter space. Ctrl+Alt+Shift+F (format)
+                    // is left to the handler below.
+                    if self.settings.navigation_mode == NavigationMode::Standard
+                        && !(alt && shift && ks.key.eq_ignore_ascii_case("f"))
+                    {
+                        cx.emit(EditorEvent::GlobalShortcut {
+                            key: ks.key.clone(),
+                            shift,
+                            alt,
+                        });
+                        return;
+                    }
+                }
             }
         }
 
