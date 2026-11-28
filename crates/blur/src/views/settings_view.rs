@@ -1595,7 +1595,7 @@ impl Render for SettingsView {
                                             cx.notify();
                                         })),
                                     ),
-                            ),
+                            )
                             .child(
                                 div()
                                     .flex()

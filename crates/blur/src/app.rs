@@ -597,7 +597,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 this.cursor_line = *line;
                 this.cursor_col = *col;
                 this.cursor_count = *cursor_count;
-                if this.tabs.get(this.active_tab) == Some(ed) {
+                if this.tabs.get(this.active_tab) == Some(&ed) {
                     this.refresh_inline_blame(cx);
                 }
                 cx.notify();
@@ -3006,7 +3006,7 @@ impl Render for AppShell {
                                                 .px(px(8.0))
                                                 .py(px(3.0))
                                                 .child(self.tree_filter.clone()),
-                                        ),
+                                        )
                                         // Directory Hierarchy
                                         .child(
                                             div()
