@@ -4,7 +4,7 @@
 //! Every control is functional: changes are emitted as a [`SettingsPatch`] that the
 //! application shell persists to the layered TOML config and applies live.
 
-use blur_core::{default_bindings, ConfigStore, KeyBindingSpec, NavigationMode};
+use blur_core::{default_bindings, ConfigStore, KeyBindingSpec, NavigationMode, UiDensity};
 use blur_theme::{Theme, ThemeRegistry};
 use blur_ui::{badge, button, kbd, section_label, toggle_switch, BadgeTone, ButtonVariant, TextInput, TextInputEvent};
 use gpui::{
@@ -56,6 +56,7 @@ pub struct SettingsPatch {
     pub navigation_mode: NavigationMode,
     pub font_family: String,
     pub ui_scale: f32,
+    pub density: UiDensity,
     pub ui_font_family: String,
     /// `None` = inherit `editor.font_family` (written as an empty string).
     pub terminal_font_family: Option<String>,
@@ -105,6 +106,7 @@ pub struct SettingsView {
 
     // UI
     ui_scale: f32,
+    density: UiDensity,
     ui_font_family: String,
     /// Terminal typeface override (`None` = inherit the editor font).
     terminal_font_family: Option<String>,
@@ -178,6 +180,7 @@ impl SettingsView {
             navigation_mode: NavigationMode::Standard,
             font_family: String::new(),
             ui_scale: 1.0,
+            density: UiDensity::Comfortable,
             ui_font_family: String::new(),
             active_theme: String::new(),
             nav_tabs: default_nav_tabs(),
@@ -220,6 +223,7 @@ impl SettingsView {
         self.navigation_mode = s.editor.navigation_mode;
         self.font_family = s.editor.font_family.clone();
         self.ui_scale = s.ui.ui_scale.clamp(0.75, 1.75);
+        self.density = s.ui.density;
         self.ui_font_family = s.ui.ui_font_family.clone();
         self.terminal_font_family = s
             .terminal
@@ -259,6 +263,7 @@ impl SettingsView {
             navigation_mode: self.navigation_mode,
             font_family: self.font_family.clone(),
             ui_scale: self.ui_scale,
+            density: self.density,
             ui_font_family: self.ui_font_family.clone(),
             terminal_font_family: self.terminal_font_family.clone(),
             nav_tabs: self.nav_tabs.clone(),
@@ -335,6 +340,7 @@ impl SettingsView {
         self.auto_pairs = true;
         self.navigation_mode = NavigationMode::Standard;
         self.ui_scale = 1.0;
+        self.density = UiDensity::Comfortable;
         self.nav_tabs = default_nav_tabs();
         self.top_bar_breadcrumb = true;
         self.top_bar_search = true;
@@ -1582,6 +1588,58 @@ impl Render for SettingsView {
                                             cx.emit(SettingsViewEvent::SettingsChanged);
                                             cx.notify();
                                         })),
+                                    ),
+                            ),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text)
+                                            .child("Layout Density"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap(px(6.0))
+                                            .child(
+                                                button(
+                                                    "typo-density-comfy",
+                                                    "Comfortable",
+                                                    if self.density == UiDensity::Comfortable {
+                                                        ButtonVariant::Primary
+                                                    } else {
+                                                        ButtonVariant::Ghost
+                                                    },
+                                                    &theme,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.density = UiDensity::Comfortable;
+                                                    cx.emit(SettingsViewEvent::SettingsChanged);
+                                                    cx.notify();
+                                                })),
+                                            )
+                                            .child(
+                                                button(
+                                                    "typo-density-compact",
+                                                    "Compact",
+                                                    if self.density == UiDensity::Compact {
+                                                        ButtonVariant::Primary
+                                                    } else {
+                                                        ButtonVariant::Ghost
+                                                    },
+                                                    &theme,
+                                                )
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.density = UiDensity::Compact;
+                                                    cx.emit(SettingsViewEvent::SettingsChanged);
+                                                    cx.notify();
+                                                })),
+                                            ),
                                     ),
                             ),
                     )

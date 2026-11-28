@@ -36,7 +36,7 @@ use crate::views::file_finder::{FileFinderEvent, FileFinderView, FinderMode};
 use crate::views::git_view::{GitView, GitViewEvent};
 use crate::views::lsp_view::LspView;
 use crate::views::settings_view::{SettingsPatch, SettingsView, SettingsViewEvent};
-use crate::views::terminal_view::TerminalView;
+use crate::views::terminal_view::{TerminalProfile, TerminalView};
 use crate::views::theme_studio_view::{ThemeStudioEvent, ThemeStudioView};
 use crate::views::utilities_view::UtilitiesView;
 use crate::views::viewer_pane;
@@ -90,6 +90,10 @@ pub struct AppShell {
     zen_mode: bool,
     expanded_dirs: HashSet<PathBuf>,
     tree_nodes: Vec<TreeNode>,
+    /// Live query for the sidebar file-tree filter box.
+    tree_query: String,
+    /// Filter box shown above the sidebar directory tree.
+    tree_filter: Entity<TextInput>,
 
     // Editor tabs
     tabs: Vec<Entity<EditorView>>,
@@ -275,6 +279,26 @@ impl AppShell {
         })
         .detach();
 
+        // Sidebar file-tree filter
+        let tree_filter = cx.new(|cx| {
+            TextInput::new("Filter files\u{2026}", cx)
+                .borderless()
+                .font_size(12.0)
+        });
+        cx.subscribe(&tree_filter, |this, _, ev: &TextInputEvent, cx| match ev {
+            TextInputEvent::Changed(q) => {
+                this.tree_query = q.clone();
+                cx.notify();
+            }
+            TextInputEvent::Escape => {
+                this.tree_filter.update(cx, |inp, cx| inp.clear(cx));
+                this.tree_query.clear();
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
+
         // Command palette input
         let palette_input = cx.new(|cx| {
             TextInput::new("Type a command or > theme...", cx)
@@ -369,6 +393,8 @@ impl AppShell {
             zen_mode: false,
             expanded_dirs,
             tree_nodes: Vec::new(),
+            tree_query: String::new(),
+            tree_filter,
             tabs: Vec::new(),
             active_tab: 0,
             cursor_line: 0,
@@ -852,25 +878,42 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         insert_spaces: bool,
         cx: &mut Context<Self>,
     ) {
+        // A format-on-save cycle that cannot run must release its flag so
+        // later saves keep formatting.
         let Some(path) = ed.read(cx).path().map(Path::to_path_buf) else {
+            let _ = ed.update(cx, |v, _| v.format_save_pass = false);
             return;
         };
         let Some(lang_id) = ed.read(cx).lsp_language_id() else {
+            let _ = ed.update(cx, |v, _| v.format_save_pass = false);
             return;
         };
         let Some(client) = self.lsp_manager.client_for(lang_id, &self.workspace_root) else {
+            let _ = ed.update(cx, |v, _| v.format_save_pass = false);
             self.push_notification("No LSP formatter active".into(), NotificationLevel::Warning, cx);
             return;
         };
         let Ok(uri) = blur_lsp::path_to_url(&path) else {
+            let _ = ed.update(cx, |v, _| v.format_save_pass = false);
             return;
         };
         cx.spawn(async move |this, cx| {
-            if let Ok(edits) = client.formatting(uri, tab_size, insert_spaces).await {
-                let n = edits.len();
-                let _ = ed.update(cx, |view, cx| {
-                    view.apply_lsp_edits(&edits, cx);
-                });
+            let result = client.formatting(uri, tab_size, insert_spaces).await;
+            let n = result.as_ref().map(|e| e.len()).unwrap_or(0);
+            let _ = ed.update(cx, |view, cx| {
+                if let Ok(edits) = &result {
+                    view.apply_lsp_edits(edits, cx);
+                }
+                // When save() triggered this format, persist the edits right
+                // away so the disk catches them without another manual save.
+                if view.format_save_pass {
+                    if result.is_ok() {
+                        let _ = view.save(cx);
+                    }
+                    view.format_save_pass = false;
+                }
+            });
+            if result.is_ok() {
                 let _ = this.update(cx, |shell, cx| {
                     shell.push_notification(
                         format!("Formatted document ({n} edits)"),
@@ -958,6 +1001,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         let current_scale = Theme::global(cx).ui_scale;
         let mut resolved = cx.global::<ThemeRegistry>().resolve(name);
         resolved.ui_scale = current_scale;
+        resolved.density = self.config.settings().ui.density.scale_factor();
         let applied_name = resolved.name.clone();
         Theme::set_global(resolved, cx);
         let _ = self
@@ -1052,6 +1096,22 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             .unwrap_or_else(|| s.editor.font_family.clone())
     }
 
+    /// Effective terminal cell size: `terminal.font_size`, else the editor font size.
+    fn terminal_font_size(&self) -> f32 {
+        let s = self.config.settings();
+        s.terminal.font_size.unwrap_or(s.editor.font_size)
+    }
+
+    /// Shell profile for newly spawned terminals (`terminal.shell` / `args` / `env`).
+    fn terminal_profile(&self) -> TerminalProfile {
+        let t = &self.config.settings().terminal;
+        TerminalProfile {
+            shell: t.shell.clone(),
+            args: t.args.clone(),
+            env: t.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+
     /// Applies a full settings patch from the Settings view: persists every value
     /// to the layered config in a single write, pushes editor settings to open
     /// tabs, and refreshes dependent views (tree, LSP clients, status bar).
@@ -1096,6 +1156,10 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             (
                 "ui.ui_font_family",
                 toml::Value::String(p.ui_font_family.clone()),
+            ),
+            (
+                "ui.density",
+                toml::Value::String(p.density.as_str().to_string()),
             ),
             (
                 "terminal.font_family",
@@ -1147,6 +1211,14 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             );
         }
 
+        // Spacing density drives Theme::scaled().
+        let density = self.config.settings().ui.density.scale_factor();
+        let mut th = Theme::global(cx).clone();
+        if (th.density - density).abs() > f32::EPSILON {
+            th.density = density;
+            Theme::set_global(th, cx);
+        }
+
         // Push editor settings to every open tab.
         let ed = self.config.settings().editor.clone();
         for tab in &self.tabs {
@@ -1156,8 +1228,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         // Keep the live terminal's typeface in sync (inherits the editor font
         // when no explicit terminal override is set).
         let term_font = self.terminal_font();
+        let term_size = self.terminal_font_size();
         if let Some(tv) = &self.terminal_view {
-            tv.update(cx, |t, cx| t.set_font_family(term_font, cx));
+            tv.update(cx, |t, cx| t.set_font(term_font, term_size, cx));
         }
 
         // LSP enable / disable across open tabs.
@@ -1207,6 +1280,9 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             );
             return;
         };
+        // A new workspace starts with a clean tree filter.
+        self.tree_query.clear();
+        self.tree_filter.update(cx, |inp, cx| inp.clear(cx));
         if root == self.workspace_root {
             self.push_notification(
                 "This folder is already the active workspace".into(),
@@ -1344,9 +1420,11 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             self.terminal_view = None;
         } else if self.terminal_view.is_none() {
             let root = self.workspace_root.clone();
-            let tv = cx.new(|cx| TerminalView::new(root, cx));
+            let profile = self.terminal_profile();
+            let tv = cx.new(|cx| TerminalView::new(root, profile, cx));
             let font = self.terminal_font();
-            tv.update(cx, |t, cx| t.set_font_family(font, cx));
+            let size = self.terminal_font_size();
+            tv.update(cx, |t, cx| t.set_font(font, size, cx));
             tv.read(cx).focus(window);
             self.terminal_view = Some(tv);
         } else if self.terminal_visible {
@@ -1614,7 +1692,12 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 self.terminal_visible = !self.terminal_visible;
                 if self.terminal_visible && self.terminal_view.is_none() {
                     let root = self.workspace_root.clone();
-                    self.terminal_view = Some(cx.new(|cx| TerminalView::new(root, cx)));
+                    let profile = self.terminal_profile();
+                    let tv = cx.new(|cx| TerminalView::new(root, profile, cx));
+                    let font = self.terminal_font();
+                    let size = self.terminal_font_size();
+                    tv.update(cx, |t, cx| t.set_font(font, size, cx));
+                    self.terminal_view = Some(tv);
                 }
             }
             "workspace.zen_mode" => {
@@ -1919,9 +2002,37 @@ impl Render for AppShell {
             .as_ref()
             .and_then(|e| e.read(cx).path().map(Path::to_path_buf));
 
-        let tree_rows: Vec<_> = self
-            .tree_nodes
-            .iter()
+        // Sidebar filter: keep matches plus their ancestors, and any children
+        // of a matched directory so context survives narrowing.
+        let filter_q = self.tree_query.trim().to_lowercase();
+        let visible_nodes: Vec<&TreeNode> = if filter_q.is_empty() {
+            self.tree_nodes.iter().collect()
+        } else {
+            let mut keep: HashSet<PathBuf> = HashSet::new();
+            let mut match_dirs: Vec<PathBuf> = Vec::new();
+            for n in &self.tree_nodes {
+                if n.path.to_string_lossy().to_lowercase().contains(&filter_q) {
+                    keep.insert(n.path.clone());
+                    for a in n.path.ancestors() {
+                        keep.insert(a.to_path_buf());
+                    }
+                    if n.is_dir {
+                        match_dirs.push(n.path.clone());
+                    }
+                }
+            }
+            for n in &self.tree_nodes {
+                if match_dirs.iter().any(|d| n.path.starts_with(d)) {
+                    keep.insert(n.path.clone());
+                }
+            }
+            self.tree_nodes
+                .iter()
+                .filter(|n| keep.contains(&n.path))
+                .collect()
+        };
+        let mut tree_rows: Vec<_> = visible_nodes
+            .into_iter()
             .enumerate()
             .map(|(i, node)| {
                 let is_active = active_path.as_ref() == Some(&node.path);
@@ -1994,6 +2105,17 @@ impl Render for AppShell {
                     })
             })
             .collect();
+        if tree_rows.is_empty() && !filter_q.is_empty() {
+            tree_rows.push(
+                div()
+                    .id("tree-no-match")
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_size(theme.scaled(11.5))
+                    .text_color(theme.text_muted)
+                    .child("No files match the filter"),
+            );
+        }
 
         // Main center content
         let center_view = match self.mode {
@@ -2780,6 +2902,21 @@ impl Render for AppShell {
                                                         ),
                                                 ),
                                         )
+                                        // Quick filter — narrows the tree to matching names/paths.
+                                        .child(
+                                            div()
+                                                .id("sidebar-tree-filter")
+                                                .rounded(px(6.0))
+                                                .bg(Theme::with_alpha(theme.canvas, 0.6))
+                                                .border_1()
+                                                .border_color(Theme::with_alpha(
+                                                    theme.border_strong,
+                                                    0.35,
+                                                ))
+                                                .px(px(8.0))
+                                                .py(px(3.0))
+                                                .child(self.tree_filter.clone()),
+                                        ),
                                         // Directory Hierarchy
                                         .child(
                                             div()

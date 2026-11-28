@@ -37,6 +37,7 @@ fn main() {
     let theme_registry = ThemeRegistry::load(Some(&paths::themes_dir()));
     let mut active_theme = theme_registry.resolve(&config.settings().ui.theme);
     active_theme.ui_scale = config.settings().ui.ui_scale.clamp(0.75, 1.75);
+    active_theme.density = config.settings().ui.density.scale_factor();
 
     // Lightweight Tokio runtime for LSP / DAP stdio pipes
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()

@@ -86,6 +86,8 @@ pub struct EditorView {
     syntax: Option<Syntax>,
     _lang_registry: Arc<LanguageRegistry>,
     settings: EditorSettings,
+    /// True while a format-on-save cycle is in flight (prevents recursion).
+    pub format_save_pass: bool,
     vim: VimState,
 
     // Viewport & scrolling
@@ -180,6 +182,7 @@ impl EditorView {
             syntax,
             _lang_registry: lang_registry,
             settings,
+            format_save_pass: false,
             vim: VimState::default(),
             scroll_line: 0,
             scroll_col: 0,
@@ -425,6 +428,15 @@ impl EditorView {
             }
             cx.emit(EditorEvent::DirtyChanged(false));
             cx.emit(EditorEvent::Saved(path));
+        }
+        if self.settings.format_on_save
+            && !self.format_save_pass
+            && self.lsp_client.is_some()
+            && self.lsp_uri.is_some()
+        {
+            // Persist first, then format; the completion pass saves the edits.
+            self.format_save_pass = true;
+            self.trigger_format(cx);
         }
         cx.notify();
         Ok(())

@@ -225,6 +225,24 @@ pub enum UiDensity {
     Comfortable,
 }
 
+impl UiDensity {
+    /// Multiplier applied to every `Theme::scaled` value.
+    pub fn scale_factor(&self) -> f32 {
+        match self {
+            UiDensity::Compact => 0.9,
+            UiDensity::Comfortable => 1.0,
+        }
+    }
+
+    /// Stable lowercase name matching the TOML serialization.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            UiDensity::Compact => "compact",
+            UiDensity::Comfortable => "comfortable",
+        }
+    }
+}
+
 /// Default set of top-bar navigation tabs (all visible).
 fn default_nav_tabs() -> Vec<String> {
     [

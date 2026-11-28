@@ -19,6 +19,10 @@ pub struct TerminalView {
     error: Option<String>,
     /// Typeface override pushed from Settings (None = theme mono font).
     font_family: Option<String>,
+    /// Cell size in points pushed from Settings (12.0 until first push).
+    font_size: f32,
+    /// Shell profile used the next time a PTY is spawned.
+    profile: TerminalProfile,
 }
 
 impl Focusable for TerminalView {
@@ -27,27 +31,41 @@ impl Focusable for TerminalView {
     }
 }
 
+/// Shell configuration used for newly spawned PTYs (`terminal.shell` / `args` / `env`).
+#[derive(Clone, Default)]
+pub struct TerminalProfile {
+    pub shell: Option<String>,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
 impl TerminalView {
-    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(cwd: PathBuf, profile: TerminalProfile, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             focus_handle: cx.focus_handle(),
             terminal: None,
             cwd,
             error: None,
             font_family: None,
+            font_size: 12.0,
+            profile,
         };
         this.spawn_shell(cx);
         this
     }
 
-    /// Typeface pushed by the app shell on settings changes.
-    pub fn set_font_family(&mut self, family: String, cx: &mut Context<Self>) {
+    /// Typeface + cell size pushed by the app shell on settings changes.
+    pub fn set_font(&mut self, family: String, size: f32, cx: &mut Context<Self>) {
         self.font_family = Some(family);
+        self.font_size = size.max(6.0);
         cx.notify();
     }
 
     pub fn spawn_shell(&mut self, cx: &mut Context<Self>) {
         let opts = TerminalOptions {
+            shell: self.profile.shell.clone(),
+            args: self.profile.args.clone(),
+            env: self.profile.env.clone(),
             cwd: Some(self.cwd.clone()),
             cols: 120,
             rows: 16,
@@ -227,6 +245,7 @@ impl Render for TerminalView {
                 .into_any_element()
         } else if let Some(term) = &self.terminal {
             let snap = term.snapshot();
+            let cell = self.font_size;
             let mut rows = Vec::with_capacity(snap.lines.len());
 
             for (row_idx, row) in snap.lines.iter().enumerate() {
@@ -301,10 +320,10 @@ impl Render for TerminalView {
                 rows.push(
                     div()
                         .w_full()
-                        .h(px(16.0))
+                        .h(px(cell * 1.35))
                         .flex()
                         .items_center()
-                        .text_size(px(12.0))
+                        .text_size(px(cell))
                         .children(runs),
                 );
             }
