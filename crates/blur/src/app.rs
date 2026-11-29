@@ -1575,6 +1575,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
     }
 
     fn open_overlay(&mut self, mode: OverlayMode, window: &mut Window, cx: &mut Context<Self>) {
+        eprintln!("[DBG] open_overlay (window) mode={:?}", mode);
         self.overlay = mode;
         self.palette_idx = 0;
         self.palette_input.update(cx, |inp, cx| inp.clear(cx));
