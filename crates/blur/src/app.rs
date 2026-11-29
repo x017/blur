@@ -2219,7 +2219,7 @@ impl Render for AppShell {
                         .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, _, _, _cx| {
                                 if !flag_for_activate.load(Ordering::Relaxed) {
                                     if i < this.tabs.len() {
                                         this.active_tab = i;
@@ -3020,8 +3020,7 @@ impl Render for AppShell {
                                 this.set_sidebar_visible(false, cx);
                             }),
                         ),
-                );
-                d.child(
+                ).child(
                     div()
                         .absolute()
                         .left(px(12.0))
@@ -3058,7 +3057,7 @@ impl Render for AppShell {
                                                 .child(
                                                     div().child(icon("folder", 12.0, theme.text_muted)),
                                                 )
-                                                .child(workspace_name),
+                                                .child(workspace_name.clone()),
                                         )
                                         .child(
                                             div()
