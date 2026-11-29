@@ -20,7 +20,6 @@ pub struct Settings {
     pub editor: EditorSettings,
     pub ui: UiSettings,
     pub terminal: TerminalSettings,
-    pub git: GitSettings,
     pub lsp: LspSettings,
     pub files: FileSettings,
     pub extensions: ExtensionSettings,
@@ -32,7 +31,6 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             ui: UiSettings::default(),
             terminal: TerminalSettings::default(),
-            git: GitSettings::default(),
             lsp: LspSettings::default(),
             files: FileSettings::default(),
             extensions: ExtensionSettings::default(),
@@ -121,20 +119,6 @@ scrollback = 10000
 cursor_blink = true
 # Automatically copy selected text to clipboard.
 copy_on_select = false
-
-[git]
-# Enable Git integration.
-enabled = true
-# Periodically fetch from remotes in the background.
-auto_fetch = false
-# Interval in seconds between automatic fetches.
-auto_fetch_interval_secs = 300
-# Show inline git blame annotation on the active line.
-show_inline_blame = false
-# Show added/modified/deleted indicators in the editor gutter.
-show_gutter_diff = true
-# Prompt before running git push/pull sync actions.
-confirm_sync = false
 
 [lsp]
 # Enable Language Server Protocol integration.
@@ -334,31 +318,6 @@ impl Default for TerminalSettings {
             scrollback: 10_000,
             cursor_blink: true,
             copy_on_select: false,
-        }
-    }
-}
-
-/// Git integration settings.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct GitSettings {
-    pub enabled: bool,
-    pub auto_fetch: bool,
-    pub auto_fetch_interval_secs: u64,
-    pub show_inline_blame: bool,
-    pub show_gutter_diff: bool,
-    pub confirm_sync: bool,
-}
-
-impl Default for GitSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            auto_fetch: false,
-            auto_fetch_interval_secs: 300,
-            show_inline_blame: false,
-            show_gutter_diff: true,
-            confirm_sync: false,
         }
     }
 }

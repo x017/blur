@@ -19,7 +19,6 @@ pub enum SettingsCategory {
     Keybindings,
     Typography,
     Lsp,
-    Git,
     Theme,
     Telemetry,
     RawToml,
@@ -67,11 +66,6 @@ pub struct SettingsPatch {
     pub top_bar_actions: bool,
     pub top_bar_quick_actions: bool,
     pub lsp_enabled: bool,
-    pub git_enabled: bool,
-    pub git_show_gutter_diff: bool,
-    pub git_show_inline_blame: bool,
-    pub git_auto_fetch: bool,
-    pub git_confirm_sync: bool,
     pub files_show_hidden: bool,
     pub files_respect_gitignore: bool,
 }
@@ -121,11 +115,6 @@ pub struct SettingsView {
 
     // Services
     lsp_enabled: bool,
-    git_enabled: bool,
-    git_show_gutter_diff: bool,
-    git_show_inline_blame: bool,
-    git_auto_fetch: bool,
-    git_confirm_sync: bool,
     files_show_hidden: bool,
     files_respect_gitignore: bool,
 
@@ -192,11 +181,6 @@ impl SettingsView {
             top_bar_actions: true,
             top_bar_quick_actions: true,
             lsp_enabled: true,
-            git_enabled: true,
-            git_show_gutter_diff: true,
-            git_show_inline_blame: false,
-            git_auto_fetch: false,
-            git_confirm_sync: false,
             files_show_hidden: false,
             files_respect_gitignore: true,
             terminal_font_family: None,
@@ -245,11 +229,6 @@ impl SettingsView {
         self.top_bar_actions = s.ui.top_bar_actions;
         self.top_bar_quick_actions = s.ui.top_bar_quick_actions;
         self.lsp_enabled = s.lsp.enabled;
-        self.git_enabled = s.git.enabled;
-        self.git_show_gutter_diff = s.git.show_gutter_diff;
-        self.git_show_inline_blame = s.git.show_inline_blame;
-        self.git_auto_fetch = s.git.auto_fetch;
-        self.git_confirm_sync = s.git.confirm_sync;
         self.files_show_hidden = s.files.show_hidden;
         self.files_respect_gitignore = s.files.respect_gitignore;
         cx.notify();
@@ -277,11 +256,6 @@ impl SettingsView {
             top_bar_actions: self.top_bar_actions,
             top_bar_quick_actions: self.top_bar_quick_actions,
             lsp_enabled: self.lsp_enabled,
-            git_enabled: self.git_enabled,
-            git_show_gutter_diff: self.git_show_gutter_diff,
-            git_show_inline_blame: self.git_show_inline_blame,
-            git_auto_fetch: self.git_auto_fetch,
-            git_confirm_sync: self.git_confirm_sync,
             files_show_hidden: self.files_show_hidden,
             files_respect_gitignore: self.files_respect_gitignore,
         }
@@ -363,11 +337,6 @@ impl SettingsView {
         self.top_bar_actions = true;
         self.top_bar_quick_actions = true;
         self.lsp_enabled = true;
-        self.git_enabled = true;
-        self.git_show_gutter_diff = true;
-        self.git_show_inline_blame = false;
-        self.git_auto_fetch = false;
-        self.git_confirm_sync = false;
         self.files_show_hidden = false;
         self.files_respect_gitignore = true;
         cx.emit(SettingsViewEvent::SettingsChanged);
@@ -552,12 +521,6 @@ impl Render for SettingsView {
                 SettingsCategory::Lsp,
             ),
             (
-                "",
-                "Version Control & Diff",
-                "libgit2",
-                SettingsCategory::Git,
-            ),
-            (
                 "SURFACE & SYSTEM",
                 "Theme & Precision",
                 theme_tag,
@@ -704,7 +667,6 @@ impl Render for SettingsView {
                 let nav_entries = [
                     ("editor", "Editor", "src/main.rs"),
                     ("file_finder", "File Finder", "quick open"),
-                    ("version_control", "Version Control", "git"),
                     ("protocols_lsp", "Protocols & LSP", "daemons"),
                     ("utilities", "Utilities", "tools"),
                     ("theme", "Theme Studio", "colorways"),
@@ -1746,109 +1708,6 @@ impl Render for SettingsView {
                     "Subtle Undercurl with Margin Dot",
                     &theme,
                 ))
-                .into_any_element(),
-
-            // ───────────────────────── Git ─────────────────────────
-            SettingsCategory::Git => div()
-                .id("set-git-scroll")
-                .flex_1()
-                .min_h_0()
-                .h_full()
-                .pr(px(8.0))
-                .pb(px(16.0))
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .overflow_hidden()
-                .track_scroll(&self.scroll_handle)
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
-                    let dy = match event.delta {
-                        ScrollDelta::Lines(pt) => pt.y * 24.0,
-                        ScrollDelta::Pixels(pt) => f32::from(pt.y),
-                    };
-                    let cur = this.scroll_handle.offset();
-                    this.scroll_handle.set_offset(gpui::Point {
-                        x: cur.x,
-                        y: cur.y + px(dy),
-                    });
-                    cx.notify();
-                }))
-                .child(section_head(
-                    "Version Control & Diff",
-                    "First-class Git status, gutter markers, and quiet commit flows.",
-                    "[git]",
-                    &theme,
-                ))
-                .child(
-                    toggle_card(
-                        "git-enabled",
-                        "Git Integration",
-                        "Show branch and change counts in the status bar.",
-                        self.git_enabled,
-                        &theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.git_enabled = !this.git_enabled;
-                        cx.emit(SettingsViewEvent::SettingsChanged);
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    toggle_card(
-                        "git-gutter",
-                        "Editor Gutter Diff Markers",
-                        "Paint added / modified / deleted pips beside changed lines.",
-                        self.git_show_gutter_diff,
-                        &theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.git_show_gutter_diff = !this.git_show_gutter_diff;
-                        cx.emit(SettingsViewEvent::SettingsChanged);
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    toggle_card(
-                        "git-inline-blame",
-                        "Inline Blame Annotations",
-                        "Ghost the author, age, and commit at the end of the cursor line.",
-                        self.git_show_inline_blame,
-                        &theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.git_show_inline_blame = !this.git_show_inline_blame;
-                        cx.emit(SettingsViewEvent::SettingsChanged);
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    toggle_card(
-                        "git-autofetch",
-                        "Auto-fetch Remotes",
-                        "Periodically fetch from origin in the background.",
-                        self.git_auto_fetch,
-                        &theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.git_auto_fetch = !this.git_auto_fetch;
-                        cx.emit(SettingsViewEvent::SettingsChanged);
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    toggle_card(
-                        "git-confirmsync",
-                        "Confirm Push / Pull",
-                        "Ask before any sync action that moves remote history.",
-                        self.git_confirm_sync,
-                        &theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.git_confirm_sync = !this.git_confirm_sync;
-                        cx.emit(SettingsViewEvent::SettingsChanged);
-                        cx.notify();
-                    })),
-                )
                 .into_any_element(),
 
             // ───────────────────────── Telemetry / privacy ─────────────────────────

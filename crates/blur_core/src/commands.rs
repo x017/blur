@@ -68,7 +68,6 @@ impl CommandRegistry {
             ("workspace.theme_selector", "Select Theme", "Workspace"),
             ("workspace.zen_mode", "Toggle Zen Mode", "Workspace"),
             ("workspace.view_editor", "Show Editor View", "Workspace"),
-            ("workspace.view_git", "Show Git View", "Workspace"),
             ("workspace.view_lsp", "Show LSP View", "Workspace"),
             ("workspace.view_utilities", "Show Utilities View", "Workspace"),
             ("workspace.view_settings", "Show Settings View", "Workspace"),
@@ -118,15 +117,6 @@ impl CommandRegistry {
             ("editor.increase_font_size", "Increase Editor Font Size", "Editor"),
             ("editor.decrease_font_size", "Decrease Editor Font Size", "Editor"),
             ("editor.reset_font_size", "Reset Editor Font Size", "Editor"),
-            // Git
-            ("git.stage_hunk", "Stage Hunk", "Git"),
-            ("git.commit", "Commit Changes", "Git"),
-            ("git.fetch", "Fetch", "Git"),
-            ("git.pull", "Pull", "Git"),
-            ("git.push", "Push", "Git"),
-            ("git.graph", "Show Git Graph", "Git"),
-            ("git.stash", "Stash Changes", "Git"),
-            ("git.blame", "Toggle Git Blame", "Git"),
             // Tasks
             ("task.run", "Run Task", "Tasks"),
             ("task.run_test", "Run Test", "Tasks"),

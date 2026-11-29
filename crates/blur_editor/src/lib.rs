@@ -123,8 +123,6 @@ pub struct EditorView {
     lsp_uri: Option<Url>,
     diagnostics: Vec<Diagnostic>,
     gutter_changes: HashMap<usize, GutterChangeKind>,
-    /// Inline blame ghost (buffer line, text) pushed by the app shell.
-    inline_blame: Option<(usize, String)>,
 
     // Hover & Autocomplete
     hover_card: Option<HoverCard>,
@@ -209,7 +207,6 @@ impl EditorView {
             lsp_uri,
             diagnostics: Vec::new(),
             gutter_changes: HashMap::new(),
-            inline_blame: None,
             hover_card: None,
             lsp_completions: Vec::new(),
             candidates: Vec::new(),
@@ -353,14 +350,6 @@ impl EditorView {
     ) {
         self.gutter_changes = changes.into_iter().collect();
         cx.notify();
-    }
-
-    /// Sets or clears the inline blame ghost shown on a buffer line.
-    pub fn set_inline_blame(&mut self, blame: Option<(usize, String)>, cx: &mut Context<Self>) {
-        if self.inline_blame != blame {
-            self.inline_blame = blame;
-            cx.notify();
-        }
     }
 
     pub fn set_hover(&mut self, line: usize, hover: Option<&Hover>, cx: &mut Context<Self>) {
@@ -1795,24 +1784,6 @@ impl Render for EditorView {
                 visible_text.to_string()
             };
 
-            // Inline git blame ghost on the blamed line (pushed by the shell).
-            if let Some((blame_line, blame_text)) = &self.inline_blame {
-                if *blame_line == line_idx {
-                    let start = display_str.len();
-                    if !visible_text.is_empty() {
-                        display_str.push_str("   ");
-                    }
-                    display_str.push_str(blame_text);
-                    line_highlights.push((
-                        start..display_str.len(),
-                        HighlightStyle {
-                            color: Some(theme.text_muted),
-                            font_style: Some(FontStyle::Italic),
-                            ..Default::default()
-                        },
-                    ));
-                }
-            }
 
             let styled = if line_highlights.is_empty() {
                 StyledText::new(display_str)

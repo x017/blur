@@ -15,7 +15,6 @@ blur_buffer = { path = "crates/blur_buffer" }
 blur_syntax = { path = "crates/blur_syntax" }
 blur_lsp = { path = "crates/blur_lsp" }
 blur_dap = { path = "crates/blur_dap" }
-blur_git = { path = "crates/blur_git" }
 blur_terminal = { path = "crates/blur_terminal" }
 blur_workspace = { path = "crates/blur_workspace" }
 blur_extensions = { path = "crates/blur_extensions" }

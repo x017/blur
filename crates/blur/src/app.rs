@@ -21,7 +21,6 @@ use blur_buffer::Buffer;
 use blur_core::{CommandRegistry, ConfigStore};
 use blur_editor::{EditorEvent, EditorView, GutterChangeKind};
 use blur_extensions::{EditorContext, ExtensionHost, HostRequest, Permission};
-use blur_git::{BlameLine, GitRepo, HeadInfo, LineChangeKind};
 use blur_lsp::{builtin_server_presets, LspEvent, LspManager, ServerConfig};
 use blur_syntax::LanguageRegistry;
 use blur_theme::{Theme, ThemeRegistry};
@@ -36,7 +35,6 @@ use gpui::{
 };
 
 use crate::views::file_finder::{FileFinderEvent, FileFinderView, FinderMode};
-use crate::views::git_view::{GitView, GitViewEvent};
 use crate::views::lsp_view::LspView;
 use crate::views::settings_view::{SettingsPatch, SettingsView, SettingsViewEvent};
 use crate::views::terminal_view::{TerminalEvent, TerminalProfile, TerminalView};
@@ -49,7 +47,6 @@ use crate::views::viewer_pane;
 pub enum WorkspaceMode {
     Editor,
     FileFinder,
-    VersionControl,
     ProtocolsLsp,
     Utilities,
     Theme,
@@ -109,7 +106,6 @@ pub struct AppShell {
 
     // Sub-views
     file_finder: Entity<FileFinderView>,
-    git_view: Entity<GitView>,
     lsp_view: Entity<LspView>,
     utilities_view: Entity<UtilitiesView>,
     theme_studio_view: Entity<ThemeStudioView>,
@@ -117,14 +113,6 @@ pub struct AppShell {
     terminal_view: Option<Entity<TerminalView>>,
     /// Wheel-scroll handle for the sidebar directory tree.
     tree_handle: ScrollHandle,
-
-    // Git summary for status bar
-    git_head: HeadInfo,
-    git_changes: usize,
-
-    // Inline blame (git.show_inline_blame): discovered repo + per-file cache.
-    git_repo: Option<GitRepo>,
-    blame_cache: Option<(PathBuf, Vec<BlameLine>)>,
 
     // Overlays
     overlay: OverlayMode,
@@ -259,24 +247,6 @@ impl AppShell {
             FileFinderEvent::OpenFile { path, line } => {
                 this.open_path(path.clone(), *line, cx);
                 this.mode = WorkspaceMode::Editor;
-                cx.notify();
-            }
-        })
-        .detach();
-
-        let git_view = cx.new(|cx| GitView::new(&workspace_root, cx));
-        let git_head = git_view.read(cx).head_info().clone();
-        let git_changes = git_view.read(cx).change_count();
-        let git_repo = GitRepo::discover(&workspace_root).ok();
-        cx.subscribe(&git_view, |this, _, ev: &GitViewEvent, cx| match ev {
-            GitViewEvent::Notification(msg) => {
-                this.push_notification(msg.clone(), NotificationLevel::Info, cx);
-            }
-            GitViewEvent::StatusRefreshed(head, count) => {
-                this.git_head = head.clone();
-                this.git_changes = *count;
-                this.blame_cache = None;
-                this.refresh_inline_blame(cx);
                 cx.notify();
             }
         })
@@ -451,17 +421,12 @@ impl AppShell {
             cursor_col: 0,
             cursor_count: 1,
             file_finder,
-            git_view,
             lsp_view,
             utilities_view,
             theme_studio_view,
             settings_view,
             terminal_view: None,
             tree_handle: ScrollHandle::new(),
-            git_head,
-            git_changes,
-            git_repo,
-            blame_cache: None,
             overlay: OverlayMode::None,
             palette_input,
             palette_idx: 0,
@@ -648,9 +613,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 this.cursor_line = *line;
                 this.cursor_col = *col;
                 this.cursor_count = *cursor_count;
-                if this.tabs.get(this.active_tab) == Some(&ed) {
-                    this.refresh_inline_blame(cx);
-                }
                 cx.notify();
             }
             EditorEvent::OpenLocation { path, line, .. } => {
@@ -664,16 +626,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 this.handle_global_shortcut(&key, *shift, *alt, *ctrl, cx);
             }
             EditorEvent::Saved(saved_path) => {
-                if this
-                    .blame_cache
-                    .as_ref()
-                    .map(|(p, _)| p == saved_path)
-                    .unwrap_or(false)
-                {
-                    this.blame_cache = None;
-                }
-                this.refresh_inline_blame(cx);
-                this.git_view.update(cx, |g, cx| g.refresh(cx));
                 let _ = this.extension_host.emit(
                     "file_saved",
                     serde_json::json!({ "path": saved_path.display().to_string() }),
@@ -735,7 +687,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             if let Some(line) = goto_line {
                 self.tabs[idx].update(cx, |ed, cx| ed.goto_line(line, 0, cx));
             }
-            self.refresh_inline_blame(cx);
             cx.notify();
             return;
         }
@@ -759,24 +710,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                         }
                     }
                 }
-                // Populate git gutter markers (honors git.show_gutter_diff)
-                if self.config.settings().git.show_gutter_diff {
-                    if let Ok(repo) = GitRepo::discover(&self.workspace_root) {
-                        if let Ok(rel) = path.strip_prefix(repo.root()) {
-                            let text = entity.read(cx).text();
-                            let marks = repo.line_changes(rel, &text).into_iter().map(|c| {
-                                let k = match c.kind {
-                                    LineChangeKind::Added => GutterChangeKind::Added,
-                                    LineChangeKind::Modified => GutterChangeKind::Modified,
-                                    LineChangeKind::Deleted => GutterChangeKind::Deleted,
-                                };
-                                (c.line, k)
-                            });
-                            entity.update(cx, |ed, cx| ed.set_gutter_changes(marks, cx));
-                        }
-                    }
-                }
-
                 self.subscribe_editor(&entity, cx);
 
                 if let Some(line) = goto_line {
@@ -785,7 +718,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
 
                 self.tabs.push(entity);
                 self.active_tab = self.tabs.len() - 1;
-                self.refresh_inline_blame(cx);
                 let _ = self.extension_host.emit(
                     "file_opened",
                     serde_json::json!({ "path": path.display().to_string() }),
@@ -1189,47 +1121,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         }
     }
 
-    /// Pushes the inline-blame ghost for the active editor's cursor line.
-    fn refresh_inline_blame(&mut self, cx: &mut Context<Self>) {
-        let (git_enabled, show) = {
-            let s = self.config.settings();
-            (s.git.enabled, s.git.show_inline_blame)
-        };
-        let Some(tab) = self.tabs.get(self.active_tab).cloned() else {
-            return;
-        };
-        if !git_enabled || !show {
-            tab.update(cx, |ed, cx| ed.set_inline_blame(None, cx));
-            return;
-        }
-        let Some(path) = tab.read(cx).path().map(Path::to_path_buf) else {
-            tab.update(cx, |ed, cx| ed.set_inline_blame(None, cx));
-            return;
-        };
-        let line = tab.read(cx).cursor_point().line;
-        let blame = self.blame_for_line(&path, line);
-        tab.update(cx, |ed, cx| ed.set_inline_blame(blame, cx));
-    }
-
-    /// Cached per-file blame lookup for a 0-based buffer line.
-    fn blame_for_line(&mut self, path: &Path, line0: usize) -> Option<(usize, String)> {
-        let stale = self
-            .blame_cache
-            .as_ref()
-            .map(|(p, _)| p != path)
-            .unwrap_or(true);
-        if stale {
-            let entries = self.git_repo.as_ref()?.blame(path).ok()?;
-            self.blame_cache = Some((path.to_path_buf(), entries));
-        }
-        let (_, entries) = self.blame_cache.as_ref()?;
-        let e = entries.iter().find(|e| e.line == line0 + 1)?;
-        Some((
-            line0,
-            format!("{} · {} · {}", e.author, blame_age(e.time), e.commit_short),
-        ))
-    }
-
     /// Applies a full settings patch from the Settings view: persists every value
     /// to the layered config in a single write, pushes editor settings to open
     /// tabs, and refreshes dependent views (tree, LSP clients, status bar).
@@ -1299,19 +1190,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 toml::Value::Boolean(p.top_bar_quick_actions),
             ),
             ("lsp.enabled", toml::Value::Boolean(p.lsp_enabled)),
-            ("git.enabled", toml::Value::Boolean(p.git_enabled)),
-            (
-                "git.show_gutter_diff",
-                toml::Value::Boolean(p.git_show_gutter_diff),
-            ),
-            (
-                "git.auto_fetch",
-                toml::Value::Boolean(p.git_auto_fetch),
-            ),
-            (
-                "git.confirm_sync",
-                toml::Value::Boolean(p.git_confirm_sync),
-            ),
             (
                 "files.show_hidden",
                 toml::Value::Boolean(p.files_show_hidden),
@@ -1336,7 +1214,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             th.density = density;
             Theme::set_global(th, cx);
         }
-        self.refresh_inline_blame(cx);
 
         // Push editor settings to every open tab.
         let ed = self.config.settings().editor.clone();
@@ -1431,12 +1308,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         // Views bound to the workspace root.
         self.file_finder
             .update(cx, |ff, cx| ff.set_roots(vec![root.clone()], cx));
-        self.git_view.update(cx, |g, cx| g.set_root(&root, cx));
-        self.git_head = self.git_view.read(cx).head_info().clone();
-        self.git_changes = self.git_view.read(cx).change_count();
-        self.git_repo = GitRepo::discover(&root).ok();
-        self.blame_cache = None;
-        self.refresh_inline_blame(cx);
         let lsp_manager = self.lsp_manager.clone();
         let lsp_root = root.clone();
         self.lsp_view = cx.new(move |cx| LspView::new(lsp_manager, &lsp_root, cx));
@@ -1494,7 +1365,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             self.subscribe_editor(&entity, cx);
             self.tabs.push(entity);
             self.active_tab = self.tabs.len() - 1;
-            self.refresh_inline_blame(cx);
             self.mode = WorkspaceMode::Editor;
             cx.notify();
             return;
@@ -1609,7 +1479,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         } else {
             (self.active_tab + len - 1) % len
         };
-        self.refresh_inline_blame(cx);
         self.pending_editor_focus = true;
         cx.notify();
     }
@@ -1631,7 +1500,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         } else if self.active_tab > idx {
             self.active_tab -= 1;
         }
-        self.refresh_inline_blame(cx);
     }
 
     fn push_notification(
@@ -2004,24 +1872,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                     self.terminal_view = Some(tv);
                 }
             }
-            "git.blame" => {
-                let next = !self.config.settings().git.show_inline_blame;
-                let _ = self
-                    .config
-                    .set_user_value("git.show_inline_blame", toml::Value::Boolean(next));
-                self.settings_view
-                    .update(cx, |sv, cx| sv.sync_from_store(&self.config, cx));
-                self.refresh_inline_blame(cx);
-                self.push_notification(
-                    if next {
-                        "Inline blame enabled".to_string()
-                    } else {
-                        "Inline blame disabled".to_string()
-                    },
-                    NotificationLevel::Info,
-                    cx,
-                );
-            }
             "workspace.zen_mode" => {
                 self.zen_mode = !self.zen_mode;
                 let next = !self.zen_mode;
@@ -2043,10 +1893,6 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 self.file_finder.update(cx, |ff, cx| {
                     ff.set_mode_no_focus(FinderMode::ProjectSearch, cx)
                 });
-            }
-            "workspace.view_git" => {
-                self.mode = WorkspaceMode::VersionControl;
-                self.git_view.update(cx, |g, cx| g.refresh(cx));
             }
             "workspace.view_lsp" => self.mode = WorkspaceMode::ProtocolsLsp,
             "workspace.view_utilities" => self.mode = WorkspaceMode::Utilities,
@@ -2072,13 +1918,11 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 if !self.tabs.is_empty() {
                     self.active_tab = (self.active_tab + 1) % self.tabs.len();
                 }
-                self.refresh_inline_blame(cx);
             }
             "editor.prev_tab" => {
                 if !self.tabs.is_empty() {
                     self.active_tab = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
                 }
-                self.refresh_inline_blame(cx);
             }
             "editor.find" => {
                 if let Some(tab) = self.tabs.get(self.active_tab).cloned() {
@@ -2370,7 +2214,6 @@ impl Render for AppShell {
                                 if !flag_for_activate.load(Ordering::Relaxed) {
                                     if i < this.tabs.len() {
                                         this.active_tab = i;
-                                        this.refresh_inline_blame(cx);
                                     }
                                 }
                             }),
@@ -2685,7 +2528,6 @@ impl Render for AppShell {
                     .into_any_element()
             }
             WorkspaceMode::FileFinder => self.file_finder.clone().into_any_element(),
-            WorkspaceMode::VersionControl => self.git_view.clone().into_any_element(),
             WorkspaceMode::ProtocolsLsp => self.lsp_view.clone().into_any_element(),
             WorkspaceMode::Utilities => self.utilities_view.clone().into_any_element(),
             WorkspaceMode::Theme => self.theme_studio_view.clone().into_any_element(),
@@ -3067,16 +2909,6 @@ impl Render for AppShell {
             }
         };
 
-        let git_enabled = self.config.settings().git.enabled;
-        let branch_label = if git_enabled {
-            self.git_head
-                .branch
-                .clone()
-                .unwrap_or_else(|| "main".to_string())
-        } else {
-            "git off".to_string()
-        };
-
         div()
             .relative()
             .size_full()
@@ -3388,8 +3220,6 @@ impl Render for AppShell {
                             .gap(px(12.0))
                             .child(status_item(active_mode_label, theme.text_muted))
                             .child(status_item("|", Theme::with_alpha(theme.text_muted, 0.3)))
-                            .child(status_item(branch_label, theme.text_muted))
-                            .child(status_item("|", Theme::with_alpha(theme.text_muted, 0.3)))
                             .child(status_item("utf-8", theme.text_secondary)),
                     )
                     .child(
@@ -3416,23 +3246,6 @@ impl Render for AppShell {
                             .child(status_item(
                                 format!("spaces: {}", self.config.settings().editor.tab_size),
                                 theme.text_muted,
-                            ))
-                            .child(status_item("|", Theme::with_alpha(theme.text_muted, 0.3)))
-                            .child(status_item(
-                                if !git_enabled {
-                                    "git off".to_string()
-                                } else if self.git_changes == 0 {
-                                    "clean".to_string()
-                                } else {
-                                    format!("{} mod", self.git_changes)
-                                },
-                                if !git_enabled {
-                                    theme.text_muted
-                                } else if self.git_changes == 0 {
-                                    theme.success
-                                } else {
-                                    theme.warning
-                                },
                             )),
                     ),
             )
@@ -3482,28 +3295,6 @@ impl Render for AppShell {
 }
 
 /// Glyph + tint for a command-palette row (Stitch icon-per-command treatment).
-/// Compact relative age for inline blame ("just now", "5m ago", "3h ago", ...).
-fn blame_age(unix: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let d = (now - unix).max(0);
-    if d < 60 {
-        "just now".to_string()
-    } else if d < 3600 {
-        format!("{}m ago", d / 60)
-    } else if d < 86_400 {
-        format!("{}h ago", d / 3600)
-    } else if d < 2_592_000 {
-        format!("{}d ago", d / 86_400)
-    } else if d < 31_536_000 {
-        format!("{}mo ago", d / 2_592_000)
-    } else {
-        format!("{}y ago", d / 31_536_000)
-    }
-}
-
 /// Lucide icon name (see `crates/blur/assets/icons`) + tint for a command.
 fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui::Hsla) {
     match id {
@@ -3518,7 +3309,6 @@ fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui:
         "workspace.open_settings" | "workspace.view_settings" => ("settings", theme.text_muted),
         "workspace.zen_mode" => ("focus", theme.text_secondary),
         "workspace.view_editor" => ("code", theme.accent),
-        "workspace.view_git" => ("git-branch", theme.success),
         "workspace.view_lsp" => ("plug", theme.success),
         "workspace.view_utilities" => ("wrench", theme.warning),
         "workspace.quit" => ("x", theme.error),
@@ -3526,12 +3316,10 @@ fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui:
             ("type", theme.accent)
         }
         _ if id.starts_with("editor.") => ("pencil", theme.accent),
-        _ if id.starts_with("git.") => ("git-branch", theme.success),
         _ if id.starts_with("task.") => ("play", theme.warning),
         _ if id.starts_with("workspace.") => ("layout-dashboard", theme.accent),
         _ => match category {
             "Editor" => ("file-text", theme.accent),
-            "Git" => ("git-branch", theme.success),
             "Tasks" => ("play", theme.warning),
             "Workspace" => ("layout-dashboard", theme.accent),
             _ => ("command", theme.text_muted),
