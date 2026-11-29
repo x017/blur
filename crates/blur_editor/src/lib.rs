@@ -974,14 +974,6 @@ impl EditorView {
         let primary_mod = ks.modifiers.control || ks.modifiers.platform;
         let shift = ks.modifiers.shift;
         let alt = ks.modifiers.alt;
-        eprintln!(
-            "[DBG] editor on_key_down key={:?} ctrl={} platform={} shift={} alt={}",
-            ks.key,
-            ks.modifiers.control,
-            ks.modifiers.platform,
-            shift,
-            alt
-        );
 
         // 1. Autocomplete popup navigation
         if self.show_completions {
@@ -1165,7 +1157,6 @@ impl EditorView {
                     if self.settings.navigation_mode == NavigationMode::Standard
                         && !(alt && shift && ks.key.eq_ignore_ascii_case("f"))
                     {
-                        eprintln!("[DBG] editor emitting GlobalShortcut key={:?}", ks.key);
                         cx.emit(EditorEvent::GlobalShortcut {
                             key: ks.key.clone(),
                             shift,
