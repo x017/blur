@@ -490,17 +490,6 @@ impl LanguageRegistry {
                 fallback_query: None,
             },
             LangSpec {
-                name: "meson",
-                lsp_id: "meson",
-                extensions: &["meson"],
-                filenames: &["meson.build"],
-                line_comment: Some("#"),
-                block_comment: None,
-                ts_language: tree_sitter_meson::LANGUAGE.into(),
-                primary_query: tree_sitter_meson::HIGHLIGHTS_QUERY.to_string(),
-                fallback_query: None,
-            },
-            LangSpec {
                 name: "starlark",
                 lsp_id: "starlark",
                 extensions: &["starlark", "bazel", "bzl", "build"],

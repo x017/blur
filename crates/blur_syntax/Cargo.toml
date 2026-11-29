@@ -38,7 +38,6 @@ tree-sitter-diff.workspace = true
 tree-sitter-scss.workspace = true
 tree-sitter-properties.workspace = true
 tree-sitter-zig.workspace = true
-tree-sitter-meson.workspace = true
 tree-sitter-starlark.workspace = true
 tree-sitter-xml.workspace = true
 tree-sitter-hcl.workspace = true
