@@ -1585,6 +1585,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
     /// Overlay open without a `Window` (subscription callbacks can't access
     /// one). Focus is deferred to the next render pass.
     fn open_overlay_deferred(&mut self, mode: OverlayMode, cx: &mut Context<Self>) {
+        eprintln!("[DBG] open_overlay_deferred mode={:?}", mode);
         self.overlay = mode;
         self.palette_idx = 0;
         self.palette_input.update(cx, |inp, cx| inp.clear(cx));
@@ -2123,6 +2124,10 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         let ks = &event.keystroke;
         let primary = ks.modifiers.control || ks.modifiers.platform;
         let shift = ks.modifiers.shift;
+        eprintln!(
+            "[DBG] shell on_key_down key={:?} primary={} shift={}",
+            ks.key, primary, shift
+        );
 
         if ks.key == "escape" && self.overlay != OverlayMode::None {
             self.overlay = OverlayMode::None;
@@ -2151,8 +2156,10 @@ impl AppShell {
         alt: bool,
         cx: &mut Context<Self>,
     ) {
+        eprintln!("[DBG] handle_global_shortcut key={:?} shift={} alt={}", key, shift, alt);
         match key {
             "k" => {
+                eprintln!("[DBG] handle_global_shortcut matched k -> opening CommandPalette");
                 self.open_overlay_deferred(OverlayMode::CommandPalette, cx);
             }
             "n" if !shift => {
@@ -2240,6 +2247,7 @@ impl Render for AppShell {
         }
         // Deferred focus from subscription-driven shortcuts (no Window there).
         if self.pending_overlay_focus {
+            eprintln!("[DBG] render applying pending_overlay_focus, overlay={:?}", self.overlay);
             self.pending_overlay_focus = false;
             if self.overlay != OverlayMode::None {
                 self.palette_input.read(cx).focus(window);
@@ -2769,6 +2777,7 @@ impl Render for AppShell {
         let overlay_el = match self.overlay {
             OverlayMode::None => None,
             OverlayMode::CommandPalette => {
+                eprintln!("[DBG] render CommandPalette overlay arm");
                 let q = self.palette_input.read(cx).value().to_string();
                 let matches = self.commands.fuzzy_search(&q);
                 // First keyboard hint per command (Stitch: kbd caps on every row).
