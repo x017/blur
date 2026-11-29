@@ -1123,7 +1123,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
 
     /// Applies a full settings patch from the Settings view: persists every value
     /// to the layered config in a single write, pushes editor settings to open
-    /// tabs, and refreshes dependent views (tree, LSP clients, status bar).
+    /// tabs, and refreshes dependent views (tree, LSP clients, dock).
     fn apply_settings_patch(&mut self, p: &SettingsPatch, cx: &mut Context<Self>) {
         // UI scale first (persists ui.ui_scale itself).
         self.set_ui_scale(p.ui_scale, cx);
@@ -2464,8 +2464,9 @@ impl Render for AppShell {
                     .flex_col()
                     .overflow_hidden()
                     // Slim contextual action bar — only the on-demand toggles
-                    // (Preview / Terminal). Location lives in the title bar + tab
-                    // strip; the palette lives in the title bar. No breadcrumb.
+                    // (Preview / Terminal). The file tabs sit directly beneath it;
+                    // navigation, status, and the palette live in the bottom dock.
+                    // No breadcrumb.
                     .child(
                         div()
                             .w_full()
@@ -2918,10 +2919,75 @@ impl Render for AppShell {
             }
         };
 
+        // Bottom dock activity icons: one per top-level view. The Files icon
+        // toggles the navigator slide-over; the others switch the canvas view.
+        let dock_icons: Vec<gpui::AnyElement> = [
+            ("folder", "files", WorkspaceMode::Editor, true),
+            ("search", "find", WorkspaceMode::FileFinder, false),
+            ("plug", "lsp", WorkspaceMode::ProtocolsLsp, false),
+            ("wrench", "utilities", WorkspaceMode::Utilities, false),
+            ("palette", "theme", WorkspaceMode::Theme, false),
+            ("settings", "settings", WorkspaceMode::Settings, false),
+        ]
+        .into_iter()
+        .map(|(icon_name, label, mode, is_files)| {
+            let active = if is_files {
+                self.sidebar_visible && self.mode == WorkspaceMode::Editor
+            } else {
+                self.mode == mode
+            };
+            let toggle_mode = mode;
+            div()
+                .id(label)
+                .w(theme.scaled(36.0))
+                .h(theme.scaled(36.0))
+                .rounded(px(theme.scaled(9.0).into()))
+                .bg(if active {
+                    Theme::with_alpha(theme.accent, 0.14)
+                } else {
+                    gpui::transparent_black()
+                })
+                .border_1()
+                .border_color(if active {
+                    theme.accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(|s| s.bg(theme.surface_hover))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        if is_files {
+                            if this.mode == WorkspaceMode::Editor {
+                                this.set_sidebar_visible(!this.sidebar_visible, cx);
+                            } else {
+                                this.mode = WorkspaceMode::Editor;
+                                this.set_sidebar_visible(true, cx);
+                            }
+                        } else {
+                            this.mode = toggle_mode;
+                            cx.notify();
+                        }
+                    }),
+                )
+                .child(icon(
+                    icon_name,
+                    17.0,
+                    if active { theme.accent } else { theme.text_muted },
+                ))
+                .into_any_element()
+        })
+        .collect();
+
+        // Reserve space at the bottom so floating panels (file tree, terminal)
+        // clear the dock: dock height + bottom margin + gap.
+        let dock_reserve = theme.scaled(76.0);
+
         div()
             .relative()
             .size_full()
-            .bg(theme.surface)
+            .bg(theme.canvas)
             .text_color(theme.text)
             // Interface typeface from Settings → Typography (ui.ui_font_family).
             .when(!ui_cfg.ui_font_family.trim().is_empty(), |d| {
@@ -2929,70 +2995,295 @@ impl Render for AppShell {
             })
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
-            .flex()
-            .flex_col()
             .overflow_hidden()
-            // Title bar — minimal. Left: project name (where you are). Right:
-            // command-palette trigger and navigator toggle. No nav pills, no
-            // decorative mark (skill: minimalism, no redundant chrome).
+            // ── Full-bleed canvas: the active view fills the whole window. ──
             .child(
                 div()
-                    .w_full()
-                    .h(theme.scaled(32.0))
-                    .px(theme.scaled(14.0))
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(center_view),
+            )
+            // ── File-tree slide-over (left) when the navigator is open. ──
+            .when(self.sidebar_visible && self.mode == WorkspaceMode::Editor, |d| {
+                // Translucent backdrop: click off the panel to dismiss it.
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(Theme::with_alpha(theme.canvas, 0.55))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                this.set_sidebar_visible(false, cx);
+                            }),
+                        ),
+                )
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(12.0))
+                        .top(px(12.0))
+                        .bottom(dock_reserve)
+                        .w(px(260.0))
+                        .bg(theme.surface_panel)
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(12.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .p(theme.scaled(12.0))
+                                .flex()
+                                .flex_col()
+                                .gap(theme.scaled(10.0))
+                                // Navigator header: project name + new/collapse.
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(theme.scaled(7.0))
+                                                .text_size(theme.scaled(11.5))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(theme.text_muted)
+                                                .child(
+                                                    div().child(icon("folder", 12.0, theme.text_muted)),
+                                                )
+                                                .child(workspace_name),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(theme.scaled(2.0))
+                                                .child(
+                                                    div()
+                                                        .id("new-file-sidebar")
+                                                        .px(theme.scaled(6.0))
+                                                        .py(theme.scaled(3.0))
+                                                        .rounded(px(theme.scaled(5.0).into()))
+                                                        .hover(|s| s.bg(theme.surface_hover))
+                                                        .cursor_pointer()
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(|this, _, window, cx| {
+                                                                this.open_overlay(
+                                                                    OverlayMode::NewFile,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )
+                                                        .child(icon("file-plus", 13.0, theme.text_secondary)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("collapse-sidebar")
+                                                        .px(theme.scaled(6.0))
+                                                        .py(theme.scaled(3.0))
+                                                        .rounded(px(theme.scaled(5.0).into()))
+                                                        .hover(|s| s.bg(theme.surface_hover))
+                                                        .cursor_pointer()
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.set_sidebar_visible(false, cx);
+                                                            }),
+                                                        )
+                                                        .child(icon("chevron-right", 14.0, theme.text_secondary)),
+                                                ),
+                                        ),
+                                )
+                                // Quick filter — narrows the tree to matching names/paths.
+                                .child(
+                                    div()
+                                        .id("sidebar-tree-filter")
+                                        .rounded(px(6.0))
+                                        .bg(theme.surface)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .px(px(8.0))
+                                        .py(px(3.0))
+                                        .child(self.tree_filter.clone()),
+                                )
+                                // Directory Hierarchy
+                                .child(
+                                    div()
+                                        .id("sidebar-tree-scroll")
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_hidden()
+                                        .track_scroll(&self.tree_handle)
+                                        .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                                            let dy = match event.delta {
+                                                ScrollDelta::Lines(pt) => pt.y * 24.0,
+                                                ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                                            };
+                                            let cur = this.tree_handle.offset();
+                                            this.tree_handle.set_offset(gpui::Point {
+                                                x: cur.x,
+                                                y: cur.y + px(dy),
+                                            });
+                                            cx.notify();
+                                        }))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .children(tree_rows),
+                                ),
+                        )
+                        // Minimal footer: file count only (useful, not decorative).
+                        .child(
+                            div()
+                                .px(theme.scaled(12.0))
+                                .py(theme.scaled(9.0))
+                                .border_t_1()
+                                .border_color(theme.border)
+                                .text_size(theme.scaled(11.0))
+                                .text_color(theme.text_muted)
+                                .child(format!(
+                                    "{} files",
+                                    self.tree_nodes.iter().filter(|n| !n.is_dir).count()
+                                )),
+                        ),
+                )
+            })
+            // ── Terminal slide-up (bottom) when open. ──
+            .when(self.terminal_visible, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(12.0))
+                        .right(px(12.0))
+                        .bottom(dock_reserve)
+                        .h(theme.scaled(230.0))
+                        .bg(theme.surface_panel)
+                        .border_1()
+                        .border_color(theme.border_strong)
+                        .rounded(px(12.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .w_full()
+                                .h(theme.scaled(30.0))
+                                .px(theme.scaled(14.0))
+                                .bg(theme.surface)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(section_label("TERMINAL · PTY", &theme))
+                                .child(
+                                    button(
+                                        "term-close",
+                                        "Hide",
+                                        ButtonVariant::Ghost,
+                                        &theme,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        // Drop the session on close: reopening must
+                                        // spawn a fresh PTY, not resurrect a dead one.
+                                        this.terminal_visible = false;
+                                        this.terminal_view = None;
+                                        cx.notify();
+                                    })),
+                                ),
+                        )
+                        .when_some(self.terminal_view.clone(), |d, tv| {
+                            d.child(div().flex_1().overflow_hidden().child(tv))
+                        }),
+                )
+            })
+            // ── Floating bottom dock: workspace · activity · status · palette ──
+            .child(
+                div()
+                    .absolute()
+                    .left(px(12.0))
+                    .right(px(12.0))
+                    .bottom(px(12.0))
+                    .h(theme.scaled(52.0))
+                    .px(theme.scaled(10.0))
+                    .py(theme.scaled(6.0))
                     .bg(theme.surface_panel)
-                    .border_b_1()
+                    .border_1()
                     .border_color(theme.border)
+                    .rounded(px(14.0))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(theme.scaled(12.0))
+                    .gap(theme.scaled(10.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(theme.scaled(8.0))
-                            .text_size(theme.scaled(12.5))
+                            .gap(theme.scaled(7.0))
+                            .text_size(theme.scaled(12.0))
                             .text_color(theme.text_secondary)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(theme.scaled(6.0))
-                                    .child(icon("folder", 13.0, theme.text_muted))
-                                    .child(workspace_name.clone()),
-                            ),
+                            .child(icon("folder", 13.0, theme.text_muted))
+                            .child(workspace_name.clone()),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(theme.scaled(4.0))
+                            .gap(px(4.0))
+                            .children(dock_icons),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
                             .child(
                                 div()
-                                    .id("hdr-toggle-sidebar")
-                                    .px(theme.scaled(8.0))
-                                    .py(theme.scaled(3.0))
-                                    .rounded(px(theme.scaled(6.0).into()))
-                                    .hover(|s| s.bg(theme.surface_hover))
-                                    .cursor_pointer()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.set_sidebar_visible(!this.sidebar_visible, cx);
-                                        }),
-                                    )
-                                    .child(icon("panel-left", 15.0, theme.text_secondary)),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .text_size(theme.scaled(11.0))
+                                    .text_color(theme.text_muted)
+                                    .font_family(theme.mono_font.clone())
+                                    .child(status_item(active_mode_label, theme.text_muted))
+                                    .child(status_item("·", theme.text_muted))
+                                    .child(status_item(active_lang, theme.text_muted))
+                                    .child(status_item("·", theme.text_muted))
+                                    .child(status_item(
+                                        if self.cursor_count > 1 {
+                                            format!(
+                                                "{}:{} ({} cursors)",
+                                                self.cursor_line + 1,
+                                                self.cursor_col + 1,
+                                                self.cursor_count
+                                            )
+                                        } else {
+                                            format!("{}:{}", self.cursor_line + 1, self.cursor_col + 1)
+                                        },
+                                        theme.text_secondary,
+                                    ))
+                                    .child(status_item("·", theme.text_muted))
+                                    .child(status_item(
+                                        format!("spaces: {}", self.config.settings().editor.tab_size),
+                                        theme.text_muted,
+                                    )),
                             )
                             .child(
                                 div()
-                                    .id("hdr-palette")
+                                    .id("dock-palette")
                                     .px(theme.scaled(9.0))
-                                    .py(theme.scaled(3.0))
+                                    .py(theme.scaled(4.0))
                                     .rounded(px(theme.scaled(6.0).into()))
                                     .hover(|s| s.bg(theme.surface_hover))
                                     .cursor_pointer()
-                                    .text_size(theme.scaled(12.0))
+                                    .text_size(theme.scaled(11.5))
                                     .text_color(theme.text_muted)
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -3008,256 +3299,6 @@ impl Render for AppShell {
                             ),
                     ),
             )
-            // Main Workspace Body (Focus Canvas: navigator + editor + terminal)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .overflow_hidden()
-                    // Left Navigator (collapsible, Ctrl+B) — the single source of
-                    // file navigation. Clean header + filter + tree. No decorative
-                    // chrome (skill: minimalism).
-                    .when(self.sidebar_visible && self.mode == WorkspaceMode::Editor, |d| {
-                        d.child(
-                            div()
-                                .w(px(236.0))
-                                .h_full()
-                                .bg(theme.surface_panel)
-                                .border_r_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .flex_col()
-                                .overflow_hidden()
-                                .child(
-                                    div()
-                                        .p(theme.scaled(12.0))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(theme.scaled(10.0))
-                                        // Navigator header: project name + new/collapse
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(theme.scaled(7.0))
-                                                        .text_size(theme.scaled(11.5))
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(theme.text_muted)
-                                                        .child(
-                                                            div().child(icon("folder", 12.0, theme.text_muted)),
-                                                        )
-                                                        .child(workspace_name),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap(theme.scaled(2.0))
-                                                        .child(
-                                                            div()
-                                                                .id("new-file-sidebar")
-                                                                .px(theme.scaled(6.0))
-                                                                .py(theme.scaled(3.0))
-                                                                .rounded(px(theme.scaled(5.0).into()))
-                                                                .hover(|s| s.bg(theme.surface_hover))
-                                                                .cursor_pointer()
-                                                                .on_mouse_down(
-                                                                    MouseButton::Left,
-                                                                    cx.listener(|this, _, window, cx| {
-                                                                        this.open_overlay(
-                                                                            OverlayMode::NewFile,
-                                                                            window,
-                                                                            cx,
-                                                                        );
-                                                                    }),
-                                                                )
-                                                                .child(icon("file-plus", 13.0, theme.text_secondary)),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .id("collapse-sidebar")
-                                                                .px(theme.scaled(6.0))
-                                                                .py(theme.scaled(3.0))
-                                                                .rounded(px(theme.scaled(5.0).into()))
-                                                                .hover(|s| s.bg(theme.surface_hover))
-                                                                .cursor_pointer()
-                                                                .on_mouse_down(
-                                                                    MouseButton::Left,
-                                                                    cx.listener(|this, _, _, cx| {
-                                                                        this.set_sidebar_visible(false, cx);
-                                                                    }),
-                                                                )
-                                                                .child(icon("chevron-right", 14.0, theme.text_secondary)),
-                                                        ),
-                                                ),
-                                        )
-                                        // Quick filter — narrows the tree to matching names/paths.
-                                        .child(
-                                            div()
-                                                .id("sidebar-tree-filter")
-                                                .rounded(px(6.0))
-                                                .bg(theme.surface)
-                                                .border_1()
-                                                .border_color(theme.border)
-                                                .px(px(8.0))
-                                                .py(px(3.0))
-                                                .child(self.tree_filter.clone()),
-                                        )
-                                        // Directory Hierarchy
-                                        .child(
-                                            div()
-                                                .id("sidebar-tree-scroll")
-                                                .flex_1()
-                                                .min_h_0()
-                                                .overflow_hidden()
-                                                .track_scroll(&self.tree_handle)
-                                                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
-                                                    let dy = match event.delta {
-                                                        ScrollDelta::Lines(pt) => pt.y * 24.0,
-                                                        ScrollDelta::Pixels(pt) => f32::from(pt.y),
-                                                    };
-                                                    let cur = this.tree_handle.offset();
-                                                    this.tree_handle.set_offset(gpui::Point {
-                                                        x: cur.x,
-                                                        y: cur.y + px(dy),
-                                                    });
-                                                    cx.notify();
-                                                }))
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(2.0))
-                                                .children(tree_rows),
-                                        ),
-                                )
-                                // Minimal footer: file count only (useful, not decorative)
-                                .child(
-                                    div()
-                                        .px(theme.scaled(12.0))
-                                        .py(theme.scaled(9.0))
-                                        .border_t_1()
-                                        .border_color(theme.border)
-                                        .text_size(theme.scaled(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "{} files",
-                                            self.tree_nodes.iter().filter(|n| !n.is_dir).count()
-                                        )),
-                                ),
-                        )
-                    })
-                    // Center + Bottom Terminal Drawer
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .child(center_view),
-                            )
-                            .when(self.terminal_visible, |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .h(theme.scaled(230.0))
-                                        .bg(theme.canvas)
-                                        .border_t_1()
-                                        .border_color(theme.border_strong)
-                                        .flex()
-                                        .flex_col()
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .h(theme.scaled(28.0))
-                                                .px(theme.scaled(14.0))
-                                                .bg(theme.surface_panel)
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(section_label("TERMINAL · PTY", &theme))
-                                                .child(
-                                                    button(
-                                                        "term-close",
-                                                        "Hide",
-                                                        ButtonVariant::Ghost,
-                                                        &theme,
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        // Drop the session on close: reopening must
-                                                        // spawn a fresh PTY, not resurrect a dead one.
-                                                        this.terminal_visible = false;
-                                                        this.terminal_view = None;
-                                                        cx.notify();
-                                                    })),
-                                                ),
-                                        )
-                                        .when_some(self.terminal_view.clone(), |d, tv| {
-                                            d.child(div().flex_1().overflow_hidden().child(tv))
-                                        }),
-                                )
-                            }),
-                    ),
-            )
-            // Bottom Footer Bar (exact Stitch h-8 = 32px, bg #0c0e13, JetBrains Mono)
-            .child(
-                div()
-                    .w_full()
-                    .h(theme.scaled(32.0))
-                    .px(theme.scaled(16.0))
-                    .bg(theme.canvas)
-                    .font_family(theme.mono_font.clone())
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(status_item(active_mode_label, theme.text_muted))
-                            .child(status_item("|", Theme::with_alpha(theme.text_muted, 0.3)))
-                            .child(status_item("utf-8", theme.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(status_item(active_lang, theme.text_muted))
-                            .child(status_item("|", Theme::with_alpha(theme.text_muted, 0.3)))
-                            .child(status_item(
-                                if self.cursor_count > 1 {
-                                    format!(
-                                        "{}:{} ({} cursors)",
-                                        self.cursor_line + 1,
-                                        self.cursor_col + 1,
-                                        self.cursor_count
-                                    )
-                                } else {
-                                    format!("{}:{}", self.cursor_line + 1, self.cursor_col + 1)
-                                },
-                                theme.text_secondary,
-                            ))
-                            .child(status_item("|", Theme::with_alpha(theme.text_muted, 0.3)))
-                            .child(status_item(
-                                format!("spaces: {}", self.config.settings().editor.tab_size),
-                                theme.text_muted,
-                            )),
-                    ),
-            )
             // Floating Modal Overlay
             .when_some(overlay_el, |d, el| {
                 // Overlays (command palette, theme switcher, dialogs) render in
@@ -3267,7 +3308,7 @@ impl Render for AppShell {
                 // GPUI defaults every div to Position::Relative, so an
                 // `absolute()` child resolves its containing block to its
                 // immediate parent. An in-flow wrapper would sit below the
-                // status bar and be clipped by the shell root's overflow,
+                // dock and be clipped by the shell root's overflow,
                 // making the whole overlay invisible.
                 let s = self.config.settings();
                 let font = if s.editor.font_family.trim().is_empty() {
@@ -3289,7 +3330,7 @@ impl Render for AppShell {
                     div()
                         .absolute()
                         .right(px(14.0))
-                        .bottom(px(40.0))
+                        .bottom(px(72.0))
                         .flex()
                         .flex_col()
                         .gap(px(6.0))
