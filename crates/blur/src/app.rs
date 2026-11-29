@@ -657,7 +657,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 this.push_notification(msg.clone(), NotificationLevel::Info, cx);
             }
             EditorEvent::GlobalShortcut { key, shift, alt } => {
-                this.handle_global_shortcut(&key, shift, alt, cx);
+                this.handle_global_shortcut(&key, *shift, *alt, cx);
             }
             EditorEvent::Saved(saved_path) => {
                 if this
