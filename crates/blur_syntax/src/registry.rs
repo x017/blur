@@ -364,7 +364,20 @@ impl LanguageRegistry {
                 line_comment: Some("#"),
                 block_comment: Some(("#=", "=#")),
                 ts_language: tree_sitter_julia::LANGUAGE.into(),
-                primary_query: tree_sitter_julia::HIGHLIGHTS_QUERY.to_string(),
+                primary_query: r#"(line_comment) @comment
+(block_comment) @comment
+(string_literal) @string
+(identifier) @variable
+(field_expression
+  (identifier) @variable.member)
+(call_expression
+  (identifier) @function.call)
+(broadcast_call_expression
+  (identifier) @function.call)
+(macro_identifier) @function.macro
+(macro_definition
+  (signature) @function.macro)
+(operator) @operator"#,
                 fallback_query: None,
             },
             LangSpec {
@@ -508,7 +521,7 @@ impl LanguageRegistry {
                 line_comment: None,
                 block_comment: Some(("<!--", "-->")),
                 ts_language: tree_sitter_xml::LANGUAGE_XML.into(),
-                primary_query: tree_sitter_xml::HIGHLIGHT_QUERY.to_string(),
+                primary_query: tree_sitter_xml::XML_HIGHLIGHT_QUERY.to_string(),
                 fallback_query: None,
             },
             LangSpec {
@@ -542,7 +555,15 @@ impl LanguageRegistry {
                 line_comment: Some("//"),
                 block_comment: Some(("/*", "*/")),
                 ts_language: tree_sitter_hlsl::LANGUAGE_HLSL.into(),
-                primary_query: tree_sitter_hlsl::HIGHLIGHTS_QUERY.to_string(),
+                primary_query: r#"(comment) @comment
+(string_literal) @string
+(number_literal) @number
+(type_identifier) @type
+(call_expression) @function.call
+(function_definition) @function
+(field_identifier) @variable.member
+(preproc_directive) @preproc
+(preproc_ifdef) @preproc"#,
                 fallback_query: None,
             },
             LangSpec {
@@ -596,7 +617,7 @@ impl LanguageRegistry {
                 filenames: &[],
                 line_comment: Some("//"),
                 block_comment: Some(("/*", "*/")),
-                ts_language: tree_sitter_dart::language(),
+                ts_language: tree_sitter_dart::LANGUAGE.into(),
                 primary_query: "(comment) @comment\n(string_literal) @string\n(number_literal) @number\n(keyword) @keyword"
                     .to_string(),
                 fallback_query: None,
