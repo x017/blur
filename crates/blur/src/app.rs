@@ -3630,13 +3630,25 @@ impl Render for AppShell {
                 // Overlays (command palette, theme switcher, dialogs) render in
                 // the EDITOR typeface — not the interface font the shell root
                 // carries — so the palette matches the buffer's typography.
+                // The wrapper is absolutely positioned over the full window:
+                // GPUI defaults every div to Position::Relative, so an
+                // `absolute()` child resolves its containing block to its
+                // immediate parent. An in-flow wrapper would sit below the
+                // status bar and be clipped by the shell root's overflow,
+                // making the whole overlay invisible.
                 let s = self.config.settings();
                 let font = if s.editor.font_family.trim().is_empty() {
                     theme.mono_font.clone()
                 } else {
                     s.editor.font_family.clone()
                 };
-                d.child(div().font_family(font).child(el))
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .font_family(font)
+                        .child(el),
+                )
             })
             // Toast Notification Stack
             .when(!self.notifications.is_empty(), |d| {
