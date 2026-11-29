@@ -1999,6 +1999,15 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             return;
         }
 
+        // Settings is a full-screen view mode, not an overlay, so it needs an
+        // explicit exit: Escape returns to the editor.
+        if ks.key == "escape" && self.mode == WorkspaceMode::Settings {
+            self.mode = WorkspaceMode::Editor;
+            window.focus(&self.focus_handle);
+            cx.notify();
+            return;
+        }
+
         if primary {
             self.handle_global_shortcut(ks.key.as_str(), shift, ks.modifiers.alt, primary, cx);
             return;
