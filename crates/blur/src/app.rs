@@ -3078,7 +3078,7 @@ impl Render for AppShell {
                                     .id("hdr-toggle-sidebar")
                                     .px(theme.scaled(8.0))
                                     .py(theme.scaled(3.0))
-                                    .rounded(px(theme.scaled(6.0)))
+                                    .rounded(px(theme.scaled(6.0).into()))
                                     .hover(|s| s.bg(theme.surface_hover))
                                     .cursor_pointer()
                                     .on_mouse_down(
@@ -3094,7 +3094,7 @@ impl Render for AppShell {
                                     .id("hdr-palette")
                                     .px(theme.scaled(9.0))
                                     .py(theme.scaled(3.0))
-                                    .rounded(px(theme.scaled(6.0)))
+                                    .rounded(px(theme.scaled(6.0).into()))
                                     .hover(|s| s.bg(theme.surface_hover))
                                     .cursor_pointer()
                                     .text_size(theme.scaled(12.0))
@@ -3169,7 +3169,7 @@ impl Render for AppShell {
                                                                 .id("new-file-sidebar")
                                                                 .px(theme.scaled(6.0))
                                                                 .py(theme.scaled(3.0))
-                                                                .rounded(px(theme.scaled(5.0)))
+                                                                .rounded(px(theme.scaled(5.0).into()))
                                                                 .hover(|s| s.bg(theme.surface_hover))
                                                                 .cursor_pointer()
                                                                 .on_mouse_down(
@@ -3189,7 +3189,7 @@ impl Render for AppShell {
                                                                 .id("collapse-sidebar")
                                                                 .px(theme.scaled(6.0))
                                                                 .py(theme.scaled(3.0))
-                                                                .rounded(px(theme.scaled(5.0)))
+                                                                .rounded(px(theme.scaled(5.0).into()))
                                                                 .hover(|s| s.bg(theme.surface_hover))
                                                                 .cursor_pointer()
                                                                 .on_mouse_down(
