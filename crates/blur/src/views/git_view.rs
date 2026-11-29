@@ -746,10 +746,10 @@ impl Render for GitView {
                                                             .px(px(14.0))
                                                             .py(px(5.0))
                                                             .rounded(px(4.0))
-                                                            .bg(blur_theme::parse_hex("#1d4f46"))
+                                                            .bg(theme.diff_add_bg)
                                                             .text_size(px(12.0))
                                                             .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(blur_theme::parse_hex("#8dbfb4"))
+                                                            .text_color(theme.success)
                                                             .cursor_pointer()
                                                             .on_mouse_down(
                                                                 MouseButton::Left,

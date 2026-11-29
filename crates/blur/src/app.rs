@@ -2575,7 +2575,7 @@ impl Render for AppShell {
                             .child(
                                 button(
                                     "ed-toggle-preview",
-                                    if self.preview_visible { "Preview" } else { "Preview" },
+                                    "Preview",
                                     if self.preview_visible {
                                         ButtonVariant::Primary
                                     } else {
