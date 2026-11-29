@@ -3020,7 +3020,7 @@ impl Render for AppShell {
                                 this.set_sidebar_visible(false, cx);
                             }),
                         ),
-                )
+                );
                 d.child(
                     div()
                         .absolute()

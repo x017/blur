@@ -34,7 +34,7 @@ use blur_lsp::{
 use blur_syntax::{InputEdit, LanguageRegistry, Syntax, TsPoint};
 use blur_theme::Theme;
 use gpui::{
-    div, prelude::*, px, svg, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontStyle,
+    div, prelude::*, px, svg, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
     FontWeight, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ScrollDelta, ScrollWheelEvent, StyledText, UnderlineStyle, Window,
 };
@@ -1778,7 +1778,7 @@ impl Render for EditorView {
                 None
             };
 
-            let mut display_str = if visible_text.is_empty() {
+            let display_str = if visible_text.is_empty() {
                 " ".to_string()
             } else {
                 visible_text.to_string()
