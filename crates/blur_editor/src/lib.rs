@@ -79,7 +79,12 @@ pub enum EditorEvent {
     /// A primary-modifier keystroke the editor did not handle, forwarded to
     /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
     /// editor holds focus.
-    GlobalShortcut { key: String, shift: bool, alt: bool },
+    GlobalShortcut {
+        key: String,
+        shift: bool,
+        alt: bool,
+        ctrl: bool,
+    },
 }
 
 /// Native GPUI code editor entity.
@@ -1161,6 +1166,7 @@ impl EditorView {
                             key: ks.key.clone(),
                             shift,
                             alt,
+                            ctrl: true,
                         });
                         return;
                     }
@@ -1341,23 +1347,25 @@ impl EditorView {
                 );
                 self.after_edit(&deltas, cx);
             }
-            "tab" => {
-                let deltas = if shift {
-                    ops::outdent(
-                        &mut self.buffer,
-                        &mut self.selections,
-                        self.settings.tab_size,
-                        self.settings.insert_spaces,
-                    )
-                } else {
-                    ops::indent(
-                        &mut self.buffer,
-                        &mut self.selections,
-                        self.settings.tab_size,
-                        self.settings.insert_spaces,
-                    )
-                };
+            "tab" if shift => {
+                let deltas = ops::outdent(
+                    &mut self.buffer,
+                    &mut self.selections,
+                    self.settings.tab_size,
+                    self.settings.insert_spaces,
+                );
                 self.after_edit(&deltas, cx);
+            }
+            "tab" => {
+                // Plain Tab switches to the next open buffer: forward it to the
+                // shell (which cycles tabs) instead of indenting. Shift+Tab
+                // above still outdents. Auto-indent on Enter is unaffected.
+                cx.emit(EditorEvent::GlobalShortcut {
+                    key: "tab".to_string(),
+                    shift: false,
+                    alt: false,
+                    ctrl: false,
+                });
             }
             _ => {
                 if !primary_mod && !alt {

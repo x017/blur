@@ -45,7 +45,12 @@ pub enum TerminalEvent {
     /// A primary-modifier keystroke the terminal did not handle, forwarded to
     /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
     /// terminal holds focus.
-    GlobalShortcut { key: String, shift: bool, alt: bool },
+    GlobalShortcut {
+        key: String,
+        shift: bool,
+        alt: bool,
+        ctrl: bool,
+    },
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -154,6 +159,7 @@ impl TerminalView {
                 key: ks.key.clone(),
                 shift: ks.modifiers.shift,
                 alt: ks.modifiers.alt,
+                ctrl: true,
             });
             return;
         }

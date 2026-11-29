@@ -660,8 +660,8 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             EditorEvent::Notification(msg) => {
                 this.push_notification(msg.clone(), NotificationLevel::Info, cx);
             }
-            EditorEvent::GlobalShortcut { key, shift, alt } => {
-                this.handle_global_shortcut(&key, *shift, *alt, cx);
+            EditorEvent::GlobalShortcut { key, shift, alt, ctrl } => {
+                this.handle_global_shortcut(&key, *shift, *alt, *ctrl, cx);
             }
             EditorEvent::Saved(saved_path) => {
                 if this
@@ -1569,8 +1569,8 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             let size = self.terminal_font_size();
             tv.update(cx, |t, cx| t.set_font(font, size, cx));
             cx.subscribe(&tv, |this, _, ev: &TerminalEvent, cx| match ev {
-                TerminalEvent::GlobalShortcut { key, shift, alt } => {
-                    this.handle_global_shortcut(key, *shift, *alt, cx);
+                TerminalEvent::GlobalShortcut { key, shift, alt, ctrl } => {
+                    this.handle_global_shortcut(key, *shift, *alt, *ctrl, cx);
                 }
             })
             .detach();
@@ -2156,14 +2156,14 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         }
 
         if primary {
-            self.handle_global_shortcut(ks.key.as_str(), shift, ks.modifiers.alt, cx);
+            self.handle_global_shortcut(ks.key.as_str(), shift, ks.modifiers.alt, primary, cx);
             return;
         }
-        // Plain Tab cycles to the next open buffer when the shell holds
-        // focus. When the editor is focused it consumes Tab for indentation,
-        // so this only fires from the shell / non-consuming views.
-        if ks.key == "tab" && !shift {
-            self.cycle_tab(true, cx);
+        // Tab cycling from the shell itself (the editor forwards Tab via
+        // GlobalShortcut, so this covers shell-focused contexts like the tab
+        // strip / title bar): Tab → next, Shift+Tab → previous.
+        if ks.key == "tab" {
+            self.cycle_tab(!shift, cx);
         }
     }
 }
@@ -2177,6 +2177,7 @@ impl AppShell {
         key: &str,
         shift: bool,
         alt: bool,
+        ctrl: bool,
         cx: &mut Context<Self>,
     ) {
         match key {
@@ -2237,12 +2238,22 @@ impl AppShell {
                 let next = !self.sidebar_visible;
                 self.set_sidebar_visible(next, cx);
             }
-            // Tab switching: Ctrl+Tab → previous, Ctrl+Shift+Tab → next.
-            "tab" if shift => {
+            // Tab switching (reached from any focused view via forwarding):
+            //   Tab            → next tab
+            //   Shift+Tab      → previous tab
+            //   Ctrl+Tab       → previous tab
+            //   Ctrl+Shift+Tab → next tab
+            "tab" if ctrl && shift => {
                 self.cycle_tab(true, cx);
             }
-            "tab" => {
+            "tab" if ctrl => {
                 self.cycle_tab(false, cx);
+            }
+            "tab" if shift => {
+                self.cycle_tab(false, cx);
+            }
+            "tab" => {
+                self.cycle_tab(true, cx);
             }
             "`" => {
                 self.toggle_terminal_deferred(cx);
