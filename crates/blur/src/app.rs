@@ -146,6 +146,9 @@ pub struct AppShell {
     pending_overlay_focus: bool,
     pending_terminal_focus: bool,
     pending_finder_focus: bool,
+    /// Set when a tab switch should move keyboard focus into the active
+    /// editor; applied at the top of `render` (key handlers may lack a Window).
+    pending_editor_focus: bool,
 }
 
 impl Focusable for AppShell {
@@ -470,6 +473,7 @@ impl AppShell {
             pending_overlay_focus: false,
             pending_terminal_focus: false,
             pending_finder_focus: false,
+            pending_editor_focus: false,
         };
 
         shell.rebuild_tree();
@@ -1592,6 +1596,24 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         cx.notify();
     }
 
+    /// Cycle to the next (`next = true`) or previous open tab, wrapping
+    /// around. Moves keyboard focus into the newly-active editor via the
+    /// `pending_editor_focus` flag so the next keystroke edits it.
+    fn cycle_tab(&mut self, next: bool, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let len = self.tabs.len();
+        self.active_tab = if next {
+            (self.active_tab + 1) % len
+        } else {
+            (self.active_tab + len - 1) % len
+        };
+        self.refresh_inline_blame(cx);
+        self.pending_editor_focus = true;
+        cx.notify();
+    }
+
     /// Closes the tab at `idx`, saving it first when dirty. Shared by the
     /// `editor.close_tab` command, the tab bar's × button, and middle-click.
     fn close_tab_at(&mut self, idx: usize, cx: &mut Context<Self>) {
@@ -2137,6 +2159,12 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             self.handle_global_shortcut(ks.key.as_str(), shift, ks.modifiers.alt, cx);
             return;
         }
+        // Plain Tab cycles to the next open buffer when the shell holds
+        // focus. When the editor is focused it consumes Tab for indentation,
+        // so this only fires from the shell / non-consuming views.
+        if ks.key == "tab" && !shift {
+            self.cycle_tab(true, cx);
+        }
     }
 }
 
@@ -2209,6 +2237,13 @@ impl AppShell {
                 let next = !self.sidebar_visible;
                 self.set_sidebar_visible(next, cx);
             }
+            // Tab switching: Ctrl+Tab → previous, Ctrl+Shift+Tab → next.
+            "tab" if shift => {
+                self.cycle_tab(true, cx);
+            }
+            "tab" => {
+                self.cycle_tab(false, cx);
+            }
             "`" => {
                 self.toggle_terminal_deferred(cx);
             }
@@ -2257,6 +2292,14 @@ impl Render for AppShell {
             self.pending_finder_focus = false;
             if self.mode == WorkspaceMode::FileFinder {
                 self.file_finder.update(cx, |ff, cx| ff.focus_query(window, cx));
+            }
+        }
+        if self.pending_editor_focus {
+            self.pending_editor_focus = false;
+            if self.mode == WorkspaceMode::Editor {
+                if let Some(ed) = self.tabs.get(self.active_tab).cloned() {
+                    ed.read(cx).focus(window);
+                }
             }
         }
         let active_ed = self.tabs.get(self.active_tab).cloned();
