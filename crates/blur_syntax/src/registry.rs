@@ -377,7 +377,7 @@ impl LanguageRegistry {
 (macro_identifier) @function.macro
 (macro_definition
   (signature) @function.macro)
-(operator) @operator"#,
+(operator) @operator"#.to_string(),
                 fallback_query: None,
             },
             LangSpec {
@@ -563,7 +563,7 @@ impl LanguageRegistry {
 (function_definition) @function
 (field_identifier) @variable.member
 (preproc_directive) @preproc
-(preproc_ifdef) @preproc"#,
+(preproc_ifdef) @preproc"#.to_string(),
                 fallback_query: None,
             },
             LangSpec {
