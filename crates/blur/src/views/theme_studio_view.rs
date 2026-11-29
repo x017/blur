@@ -137,7 +137,7 @@ impl Render for ThemeStudioView {
                                         this.tab_radius = 16;
                                         this.selected_shape = 0;
                                         this.continuous_geometry = true;
-                                        cx.emit(ThemeStudioEvent::ThemeSelected("Furusato Slate".into()));
+                                        cx.emit(ThemeStudioEvent::ThemeSelected("Furusato".into()));
                                         cx.notify();
                                     })),
                             )

@@ -1,7 +1,7 @@
 //! Native theme engine for Blur.
 //!
 //! Provides a complete color, typography, syntax, and spacing token system
-//! inspired by the Quiet Precision ("Furusato Slate") and Obsidian Precision
+//! inspired by the Quiet Precision ("Furusato") and Obsidian Precision
 //! design languages, with 6 built-in themes and TOML custom theme loading.
 
 mod presets;
@@ -264,7 +264,7 @@ impl Theme {
         gpui::px(v * self.ui_scale * self.density)
     }
 
-    /// Return the default Blur theme ("Furusato Slate").
+    /// Return the default Blur theme ("Furusato").
     pub fn default_theme() -> Self {
         let builtins = builtin_themes();
         Self::from_def(&builtins[0])

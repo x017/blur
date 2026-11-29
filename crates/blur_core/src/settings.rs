@@ -81,7 +81,7 @@ inlay_hints = true
 
 [ui]
 # Active color theme name.
-theme = "Furusato Slate"
+theme = "Furusato"
 # Proportional font family used for UI chrome.
 ui_font_family = "Geist"
 # UI font size in points.
@@ -291,7 +291,7 @@ pub struct UiSettings {
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
-            theme: "Furusato Slate".to_string(),
+            theme: "Furusato".to_string(),
             ui_font_family: "Geist".to_string(),
             ui_font_size: 13.0,
             ui_scale: 1.0,

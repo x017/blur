@@ -2261,49 +2261,15 @@ impl Render for AppShell {
         }
         let active_ed = self.tabs.get(self.active_tab).cloned();
 
-        let (
-            active_title,
-            active_rel_dir,
-            active_lang,
-            active_parser_label,
-            active_mode_label,
-            active_lines,
-            active_bytes,
-            _active_dirty,
-        ) = if let Some(ed) = &active_ed {
+        let (active_lang, active_mode_label, _active_dirty) = if let Some(ed) = &active_ed {
             let r = ed.read(cx);
-            let rel_dir = r
-                .path()
-                .and_then(|p| p.strip_prefix(&self.workspace_root).ok())
-                .and_then(|p| p.parent())
-                .map(|p| p.display().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "workspace".to_string());
-            let parser_label = r
-                .lsp_server_name()
-                .map(|n| format!("{n} ✓"))
-                .unwrap_or_else(|| format!("{} ✓", r.language_name()));
             (
-                r.title(),
-                rel_dir,
                 r.language_name().to_string(),
-                parser_label,
                 r.mode_label(),
-                r.len_lines(),
-                r.len_bytes(),
                 r.is_dirty(),
             )
         } else {
-            (
-                "untitled".into(),
-                "src".into(),
-                "plain".into(),
-                "plain".into(),
-                "NORMAL",
-                0,
-                0,
-                false,
-            )
+            ("plain".into(), "NORMAL", false)
         };
 
         // File tab bar: one chip per open buffer so multiple files stay visible
@@ -2426,18 +2392,8 @@ impl Render for AppShell {
 
         // Customizable header: only tabs enabled in Settings → Tabs & Page Navigation.
         let ui_cfg = self.config.settings().ui.clone();
-        let nav_tabs: Vec<(WorkspaceMode, &str, &str)> = [
-            (WorkspaceMode::Editor, "editor", "Editor"),
-            (WorkspaceMode::FileFinder, "file_finder", "File Finder"),
-            (WorkspaceMode::VersionControl, "version_control", "Version Control"),
-            (WorkspaceMode::ProtocolsLsp, "protocols_lsp", "Protocols & LSP"),
-            (WorkspaceMode::Utilities, "utilities", "Utilities"),
-            (WorkspaceMode::Theme, "theme", "Theme"),
-            (WorkspaceMode::Settings, "settings", "Settings"),
-        ]
-        .into_iter()
-        .filter(|(_, key, _)| ui_cfg.nav_tabs.iter().any(|k| k == key))
-        .collect();
+        // View navigation (Git / LSP / Utilities / Settings) flows through the
+        // command palette — keyboard-first, no persistent nav chrome.
 
         let workspace_name = self
             .workspace_root
@@ -2601,134 +2557,51 @@ impl Render for AppShell {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    // Serene Top Quiet Bar & Floating Palette Summoner (1:1 Stitch Focused Editor)
+                    // Slim contextual action bar — only the on-demand toggles
+                    // (Preview / Terminal). Location lives in the title bar + tab
+                    // strip; the palette lives in the title bar. No breadcrumb.
                     .child(
                         div()
                             .w_full()
-                            .px(px(40.0))
-                            .pt(theme.scaled(18.0))
-                            .pb(theme.scaled(10.0))
+                            .h(theme.scaled(34.0))
+                            .px(theme.scaled(8.0))
+                            .bg(theme.surface_panel)
+                            .border_b_1()
+                            .border_color(theme.border)
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap(theme.scaled(16.0))
-                            // Left: Breadcrumb ribbon (customizable)
-                            .when(ui_cfg.top_bar_breadcrumb, |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .text_size(px(12.5))
-                                        .child(
-                                            div()
-                                                .text_color(Theme::with_alpha(theme.text_muted, 0.7))
-                                                .child(active_rel_dir.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(Theme::with_alpha(theme.text_muted, 0.35))
-                                                .child("/"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(theme.text)
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(active_title.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(Theme::with_alpha(theme.text_muted, 0.35))
-                                                .child("·"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.5))
-                                                .text_color(Theme::with_alpha(theme.text_muted, 0.6))
-                                                .child(if active_title == "protocol.rs" {
-                                                    "async stream router".to_string()
-                                                } else {
-                                                    active_lang.clone()
-                                                }),
-                                        ),
-                                )
-                            })
-                            // Center: Serene Command Palette Trigger ("Go to symbol, line, or action...")
-                            .when(ui_cfg.top_bar_search, |d| {
-                                d.child(
-                                    div()
-                                        .id("ed-center-search")
-                                        .w(theme.scaled(320.0))
-                                        .h(theme.scaled(32.0))
-                                        .px(theme.scaled(10.0))
-                                        .rounded(px(ui_cfg.tab_radius))
-                                        .bg(theme.surface_panel)
-                                        .hover(|s| s.bg(theme.surface_elevated))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, window, cx| {
-                                                this.open_overlay(OverlayMode::CommandPalette, window, cx);
-                                            }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(12.0))
-                                                .text_color(Theme::with_alpha(theme.text_muted, 0.55))
-                                                .child("Go to symbol, line, or action..."),
-                                        )
-                                        .child(kbd("⌘P", &theme)),
-                                )
-                            })
-                            // Right: Ambient Focal Stats + Zen/Preview/Terminal triggers (customizable)
+                            .justify_end()
+                            .gap(theme.scaled(4.0))
                             .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .text_size(px(11.5))
-                                    .text_color(Theme::with_alpha(theme.text_muted, 0.65))
-                                    .when(ui_cfg.top_bar_stats, |d| {
-                                        d.child(format!("{active_lines} lines"))
-                                            .child("·")
-                                            .child(format!("{} tabs", self.tabs.len()))
-                                    })
-                                    .when(ui_cfg.top_bar_actions, |d| {
-                                        d.child(
-                                            button(
-                                                "ed-toggle-preview",
-                                                if self.preview_visible { "Preview ON" } else { "Preview" },
-                                                if self.preview_visible {
-                                                    ButtonVariant::Primary
-                                                } else {
-                                                    ButtonVariant::Ghost
-                                                },
-                                                &theme,
-                                            )
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.preview_visible = !this.preview_visible;
-                                                cx.notify();
-                                            })),
-                                        )
-                                        .child(
-                                            button(
-                                                "ed-toggle-term",
-                                                "Terminal",
-                                                if self.terminal_visible {
-                                                    ButtonVariant::Primary
-                                                } else {
-                                                    ButtonVariant::Ghost
-                                                },
-                                                &theme,
-                                            )
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_terminal(window, cx);
-                                            })),
-                                        )
-                                    }),
+                                button(
+                                    "ed-toggle-preview",
+                                    if self.preview_visible { "Preview" } else { "Preview" },
+                                    if self.preview_visible {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    },
+                                    &theme,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_visible = !this.preview_visible;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                button(
+                                    "ed-toggle-term",
+                                    "Terminal",
+                                    if self.terminal_visible {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    },
+                                    &theme,
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.toggle_terminal(window, cx);
+                                })),
                             ),
                     )
                     // File tab bar: one chip per open buffer so multiple files
@@ -3164,110 +3037,67 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            // Top Header Bar (exact Stitch h-12 = 48px, bg-surface-container-lowest #0c0e13)
+            // Title bar — minimal. Left: project name (where you are). Right:
+            // command-palette trigger and navigator toggle. No nav pills, no
+            // decorative mark (skill: minimalism, no redundant chrome).
             .child(
                 div()
                     .w_full()
-                    .h(theme.scaled(48.0))
+                    .h(theme.scaled(32.0))
                     .px(theme.scaled(14.0))
-                    .bg(theme.canvas)
-                    // JetBrains Mono throughout the chrome (BLUR mark, nav pills,
-                    // breadcrumb, quick actions) — matches the Stitch design.
-                    .font_family(theme.mono_font.clone())
+                    .bg(theme.surface_panel)
+                    .border_b_1()
+                    .border_color(theme.border)
                     .flex()
                     .items_center()
                     .justify_between()
-                    // Left: BLUR mark + src / file
+                    .gap(theme.scaled(12.0))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(14.0))
+                            .gap(theme.scaled(8.0))
+                            .text_size(theme.scaled(12.5))
+                            .text_color(theme.text_secondary)
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.text_muted)
-                                    .child("B L U R"),
-                            )
-                            // Customizable: active-file breadcrumb (Settings → Tabs & Page Navigation)
-                            .when(ui_cfg.top_bar_breadcrumb, |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(5.0))
-                                        .text_size(px(12.0))
-                                        .child(div().text_color(theme.text_muted).child(active_rel_dir))
-                                        .child(div().text_color(Theme::with_alpha(theme.text_muted, 0.4)).child("/"))
-                                        .child(div().text_color(theme.text_secondary).child(active_title.clone())),
-                                )
-                            }),
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.scaled(6.0))
+                                    .child(icon("folder", 13.0, theme.text_muted))
+                                    .child(workspace_name.clone()),
+                            ),
                     )
-                    // Center: Segmented Nav Pill (bg-surface-container-low #1a1b21, active #282a2f)
-                    .when(!nav_tabs.is_empty(), |d| d.child(
+                    .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(theme.scaled(4.0))
-                            .p(theme.scaled(4.0))
-                            .rounded(px(ui_cfg.tab_radius + 2.0))
-                            .bg(theme.surface_panel)
-                            .children(nav_tabs.into_iter().enumerate().map(|(i, (m, label, _hint))| {
-                                let active = self.mode == m;
+                            .child(
                                 div()
-                                    .id(("nav-mode", i))
-                                    .px(theme.scaled(10.0))
-                                    .py(theme.scaled(4.0))
-                                    .rounded(px(ui_cfg.tab_radius))
-                                    .bg(if active {
-                                        Theme::with_alpha(theme.accent, 0.16)
-                                    } else {
-                                        gpui::transparent_black()
-                                    })
-                                    .text_size(theme.scaled(12.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if active {
-                                        theme.text
-                                    } else {
-                                        theme.text_secondary
-                                    })
+                                    .id("hdr-toggle-sidebar")
+                                    .px(theme.scaled(8.0))
+                                    .py(theme.scaled(3.0))
+                                    .rounded(px(theme.scaled(6.0)))
+                                    .hover(|s| s.bg(theme.surface_hover))
                                     .cursor_pointer()
-                                    .hover(|s| s.text_color(theme.text))
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.mode = m;
-                                            if m == WorkspaceMode::VersionControl {
-                                                this.git_view.update(cx, |g, cx| g.refresh(cx));
-                                            } else if m == WorkspaceMode::FileFinder {
-                                                this.file_finder.update(cx, |ff, cx| {
-                                                    ff.focus_input(window, cx);
-                                                });
-                                            }
-                                            cx.notify();
+                                        cx.listener(|this, _, _, cx| {
+                                            this.set_sidebar_visible(!this.sidebar_visible, cx);
                                         }),
                                     )
-                                    .child(label)
-                            })),
-                    ))
-                    // Right: ⌘K shortcut pill
-                    // Customizable: quick actions (Settings → Tabs & Page Navigation)
-                    .when(ui_cfg.top_bar_quick_actions, |d| d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
+                                    .child(icon("panel-left", 15.0, theme.text_secondary)),
+                            )
                             .child(
                                 div()
                                     .id("hdr-palette")
                                     .px(theme.scaled(9.0))
-                                    .py(theme.scaled(4.0))
-                                    .rounded(px(ui_cfg.tab_radius))
-                                    .bg(theme.surface_panel)
-                                    .hover(|s| s.bg(theme.surface_elevated))
+                                    .py(theme.scaled(3.0))
+                                    .rounded(px(theme.scaled(6.0)))
+                                    .hover(|s| s.bg(theme.surface_hover))
                                     .cursor_pointer()
-                                    .text_size(px(12.0))
+                                    .text_size(theme.scaled(12.0))
                                     .text_color(theme.text_muted)
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -3281,35 +3111,36 @@ impl Render for AppShell {
                                     )
                                     .child("⌘K"),
                             ),
-                    )),
+                    ),
             )
-            // Main Workspace Body (Serene 256px Drawer + Center + Optional Bottom Terminal)
+            // Main Workspace Body (Focus Canvas: navigator + editor + terminal)
             .child(
                 div()
                     .flex_1()
                     .w_full()
                     .flex()
                     .overflow_hidden()
-                    // Left File Explorer Drawer (exact Stitch w-64 = 256px, bg #1a1b21, generous p-6)
+                    // Left Navigator (collapsible, Ctrl+B) — the single source of
+                    // file navigation. Clean header + filter + tree. No decorative
+                    // chrome (skill: minimalism).
                     .when(self.sidebar_visible && self.mode == WorkspaceMode::Editor, |d| {
                         d.child(
                             div()
-                                .w(px(256.0))
+                                .w(px(236.0))
                                 .h_full()
                                 .bg(theme.surface_panel)
+                                .border_r_1()
+                                .border_color(theme.border)
                                 .flex()
                                 .flex_col()
-                                .justify_between()
                                 .overflow_hidden()
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .p(px(22.0))
+                                        .p(theme.scaled(12.0))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(18.0))
-                                        .overflow_hidden()
-                                        // Quiet Project Breadcrumb Header
+                                        .gap(theme.scaled(10.0))
+                                        // Navigator header: project name + new/collapse
                                         .child(
                                             div()
                                                 .flex()
@@ -3319,47 +3150,27 @@ impl Render for AppShell {
                                                     div()
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(5.0))
+                                                        .gap(theme.scaled(7.0))
+                                                        .text_size(theme.scaled(11.5))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(theme.text_muted)
                                                         .child(
-                                                            div()
-                                                                .text_size(px(10.5))
-                                                                .text_color(Theme::with_alpha(
-                                                                    theme.text_muted,
-                                                                    0.65,
-                                                                ))
-                                                                .child("WORKSPACE"),
+                                                            div().child(icon("folder", 12.0, theme.text_muted)),
                                                         )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(10.5))
-                                                                .text_color(Theme::with_alpha(
-                                                                    theme.text_muted,
-                                                                    0.35,
-                                                                ))
-                                                                .child("/"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(12.0))
-                                                                .font_weight(FontWeight::MEDIUM)
-                                                                .text_color(theme.text)
-                                                                .child(workspace_name),
-                                                        ),
+                                                        .child(workspace_name),
                                                 )
                                                 .child(
                                                     div()
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(4.0))
+                                                        .gap(theme.scaled(2.0))
                                                         .child(
                                                             div()
                                                                 .id("new-file-sidebar")
-                                                                .px(px(6.0))
-                                                                .py(px(2.0))
-                                                                .rounded(px(4.0))
-                                                                .text_size(theme.scaled(12.0))
-                                                                .text_color(theme.text_muted)
-                                                                .hover(|s| s.bg(theme.surface_elevated))
+                                                                .px(theme.scaled(6.0))
+                                                                .py(theme.scaled(3.0))
+                                                                .rounded(px(theme.scaled(5.0)))
+                                                                .hover(|s| s.bg(theme.surface_hover))
                                                                 .cursor_pointer()
                                                                 .on_mouse_down(
                                                                     MouseButton::Left,
@@ -3371,17 +3182,15 @@ impl Render for AppShell {
                                                                         );
                                                                     }),
                                                                 )
-                                                                .child("+"),
+                                                                .child(icon("file-plus", 13.0, theme.text_secondary)),
                                                         )
                                                         .child(
                                                             div()
                                                                 .id("collapse-sidebar")
-                                                                .px(px(6.0))
-                                                                .py(px(2.0))
-                                                                .rounded(px(4.0))
-                                                                .text_size(theme.scaled(11.0))
-                                                                .text_color(theme.text_muted)
-                                                                .hover(|s| s.bg(theme.surface_elevated))
+                                                                .px(theme.scaled(6.0))
+                                                                .py(theme.scaled(3.0))
+                                                                .rounded(px(theme.scaled(5.0)))
+                                                                .hover(|s| s.bg(theme.surface_hover))
                                                                 .cursor_pointer()
                                                                 .on_mouse_down(
                                                                     MouseButton::Left,
@@ -3389,7 +3198,7 @@ impl Render for AppShell {
                                                                         this.set_sidebar_visible(false, cx);
                                                                     }),
                                                                 )
-                                                                .child("|<"),
+                                                                .child(icon("chevron-right", 14.0, theme.text_secondary)),
                                                         ),
                                                 ),
                                         )
@@ -3398,12 +3207,9 @@ impl Render for AppShell {
                                             div()
                                                 .id("sidebar-tree-filter")
                                                 .rounded(px(6.0))
-                                                .bg(Theme::with_alpha(theme.canvas, 0.6))
+                                                .bg(theme.surface)
                                                 .border_1()
-                                                .border_color(Theme::with_alpha(
-                                                    theme.border_strong,
-                                                    0.35,
-                                                ))
+                                                .border_color(theme.border)
                                                 .px(px(8.0))
                                                 .py(px(3.0))
                                                 .child(self.tree_filter.clone()),
@@ -3434,58 +3240,19 @@ impl Render for AppShell {
                                                 .children(tree_rows),
                                         ),
                                 )
-                                // Austere Footer Meta (exact Stitch bg-surface-container-lowest/50)
+                                // Minimal footer: file count only (useful, not decorative)
                                 .child(
                                     div()
-                                        .p(px(22.0))
-                                        .bg(Theme::with_alpha(theme.canvas, 0.55))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(6.0))
-                                        .text_size(px(11.0))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_color(Theme::with_alpha(
-                                                            theme.text_muted,
-                                                            0.65,
-                                                        ))
-                                                        .child("BUFFER DENSITY"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_color(theme.text_secondary)
-                                                        .child(if active_title == "protocol.rs" {
-                                                            "1,842 B".to_string()
-                                                        } else {
-                                                            format!("{active_bytes} B")
-                                                        }),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_color(Theme::with_alpha(
-                                                            theme.text_muted,
-                                                            0.65,
-                                                        ))
-                                                        .child("PARSER"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_color(Theme::with_alpha(
-                                                            theme.success,
-                                                            0.85,
-                                                        ))
-                                                        .child(active_parser_label),
-                                                ),
-                                        ),
+                                        .px(theme.scaled(12.0))
+                                        .py(theme.scaled(9.0))
+                                        .border_t_1()
+                                        .border_color(theme.border)
+                                        .text_size(theme.scaled(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(format!(
+                                            "{} files",
+                                            self.tree_nodes.iter().filter(|n| !n.is_dir).count()
+                                        )),
                                 ),
                         )
                     })
@@ -3769,58 +3536,34 @@ fn render_modal_shell(
         .id("modal-scrim")
         .absolute()
         .inset_0()
-        // Deep scrim + heavier haze so the panel genuinely reads as frosted glass
-        // floating above a dimmed, softened backdrop (GPUI has no backdrop-filter).
-        .bg(Theme::with_alpha(theme.scrim, 0.55))
+        // Solid scrim for click-to-dismiss. No frosted veils — the skill
+        // forbids glassmorphism/unnecessary blur; a clean dim is enough.
+        .bg(theme.scrim)
         .flex()
         .justify_center()
-        .pt(theme.scaled(86.0))
+        .pt(theme.scaled(96.0))
         .on_mouse_down(MouseButton::Left, on_dismiss)
-        // Frosted-glass haze: an extra translucent veil over the app content so the
-        // palette reads as a blurred backdrop (GPUI has no backdrop-filter; this is
-        // the closest native approximation — dimmed, softened content behind glass).
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(Theme::with_alpha(theme.canvas, 0.6)),
-        )
-        // Second, lighter frost veil — stacks toward the Stitch "blurred" look
-        // (GPUI has no backdrop-filter; layered translucency is the closest we get).
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(Theme::with_alpha(theme.surface_panel, 0.22)),
-        )
         .child(
             div()
                 .id("modal-box")
                 .relative()
-                .w(theme.scaled(620.0))
+                .w(theme.scaled(640.0))
                 .max_h(theme.scaled(460.0))
                 .rounded(theme.scaled(10.0))
-                // Translucent panel: content behind ghosts through like frosted glass.
-                .bg(Theme::with_alpha(theme.surface_panel, 0.85))
+                // Clean elevated surface with a restrained border — no translucency.
+                .bg(theme.surface)
                 .border_1()
-                .border_color(Theme::with_alpha(theme.border_strong, 0.9))
+                .border_color(theme.border)
                 .flex()
                 .flex_col()
                 .overflow_hidden()
                 // Keep clicks inside the palette from bubbling to the dismiss scrim.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                // Accent light along the top edge — the palette's color anchor.
                 .child(
                     div()
-                        .w_full()
-                        .h(theme.scaled(2.0))
-                        .bg(Theme::with_alpha(theme.accent, 0.65)),
-                )
-                .child(
-                    div()
-                        .h(theme.scaled(48.0))
+                        .h(theme.scaled(46.0))
                         .px(theme.scaled(14.0))
-                        .bg(Theme::with_alpha(theme.canvas, 0.78))
+                        .bg(theme.surface)
                         .border_b_1()
                         .border_color(theme.border)
                         .flex()
@@ -3828,9 +3571,9 @@ fn render_modal_shell(
                         .gap(theme.scaled(10.0))
                         .child(
                             div()
-                                .text_size(theme.scaled(13.5))
+                                .text_size(theme.scaled(13.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.accent)
+                                .text_color(theme.text_secondary)
                                 .child(prefix.to_string()),
                         )
                         .child(div().flex_1().child(input))
@@ -3839,18 +3582,18 @@ fn render_modal_shell(
                 .child(
                     div()
                         .flex_1()
-                        .p(theme.scaled(8.0))
+                        .p(theme.scaled(6.0))
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .gap(theme.scaled(2.0))
+                        .gap(theme.scaled(1.0))
                         .children(rows),
                 )
                 .child(
                     div()
-                        .h(theme.scaled(32.0))
+                        .h(theme.scaled(30.0))
                         .px(theme.scaled(14.0))
-                        .bg(Theme::with_alpha(theme.canvas, 0.78))
+                        .bg(theme.surface)
                         .border_t_1()
                         .border_color(theme.border)
                         .flex()
