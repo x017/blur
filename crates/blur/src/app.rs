@@ -1887,12 +1887,14 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 self.file_finder.update(cx, |ff, cx| {
                     ff.set_mode_no_focus(FinderMode::Files, cx)
                 });
+                self.pending_finder_focus = true;
             }
             "workspace.project_search" => {
                 self.mode = WorkspaceMode::FileFinder;
                 self.file_finder.update(cx, |ff, cx| {
                     ff.set_mode_no_focus(FinderMode::ProjectSearch, cx)
                 });
+                self.pending_finder_focus = true;
             }
             "workspace.view_lsp" => self.mode = WorkspaceMode::ProtocolsLsp,
             "workspace.view_utilities" => self.mode = WorkspaceMode::Utilities,
@@ -2967,6 +2969,11 @@ impl Render for AppShell {
                             }
                         } else {
                             this.mode = toggle_mode;
+                            if toggle_mode == WorkspaceMode::FileFinder {
+                                this.file_finder
+                                    .update(cx, |ff, cx| ff.set_mode_no_focus(FinderMode::Files, cx));
+                                this.pending_finder_focus = true;
+                            }
                             cx.notify();
                         }
                     }),
@@ -3219,12 +3226,14 @@ impl Render for AppShell {
                     .rounded(px(14.0))
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .justify_center()
                     .gap(theme.scaled(10.0))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .items_center()
+                            .justify_start()
                             .gap(theme.scaled(7.0))
                             .text_size(theme.scaled(12.0))
                             .text_color(theme.text_secondary)
@@ -3240,8 +3249,10 @@ impl Render for AppShell {
                     )
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .items_center()
+                            .justify_end()
                             .gap(px(10.0))
                             .child(
                                 div()

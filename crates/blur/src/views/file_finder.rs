@@ -562,16 +562,25 @@ impl Render for FileFinderView {
 
         div()
             .size_full()
-            .bg(theme.surface)
-            .px(px(28.0))
-            .py(px(14.0))
             .flex()
-            .flex_col()
-            .gap(px(14.0))
+            .items_center()
+            .justify_center()
+            .p(px(24.0))
             .overflow_hidden()
-            // Top Command Deck (1:1 Stitch: 3 rows inside #1a1b21 rounded-xl)
             .child(
                 div()
+                    .w(px(980.0))
+                    .max_w(px(980.0))
+                    .bg(theme.surface)
+                    .px(px(32.0))
+                    .py(px(22.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(18.0))
+                    .overflow_hidden()
+                    // Top Command Deck (1:1 Stitch: 3 rows inside #1a1b21 rounded-xl)
+                    .child(
+                        div()
                     .w_full()
                     .p(px(14.0))
                     .rounded(px(8.0))
@@ -1102,6 +1111,6 @@ impl Render for FileFinderView {
                                     ),
                             ),
                     ),
-            )
+                )
     }
 }
