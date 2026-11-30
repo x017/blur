@@ -1336,6 +1336,15 @@ impl EditorView {
                 );
                 self.after_edit(&deltas, cx);
             }
+            "tab" if primary_mod => {
+                // Ctrl/Cmd+Tab switches open buffers: forward to the shell.
+                cx.emit(EditorEvent::GlobalShortcut {
+                    key: "tab".to_string(),
+                    shift,
+                    alt,
+                    ctrl: primary_mod,
+                });
+            }
             "tab" if shift => {
                 let deltas = ops::outdent(
                     &mut self.buffer,
@@ -1346,15 +1355,16 @@ impl EditorView {
                 self.after_edit(&deltas, cx);
             }
             "tab" => {
-                // Plain Tab switches to the next open buffer: forward it to the
-                // shell (which cycles tabs) instead of indenting. Shift+Tab
-                // above still outdents. Auto-indent on Enter is unaffected.
-                cx.emit(EditorEvent::GlobalShortcut {
-                    key: "tab".to_string(),
-                    shift: false,
-                    alt: false,
-                    ctrl: false,
-                });
+                // Plain Tab indents the current line/selection. Tab switching
+                // is Ctrl+Tab (forwarded above). Shift+Tab above still outdents.
+                // Auto-indent on Enter is unaffected.
+                let deltas = ops::indent(
+                    &mut self.buffer,
+                    &mut self.selections,
+                    self.settings.tab_size,
+                    self.settings.insert_spaces,
+                );
+                self.after_edit(&deltas, cx);
             }
             _ => {
                 if !primary_mod && !alt {

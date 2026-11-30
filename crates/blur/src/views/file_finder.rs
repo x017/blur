@@ -1112,5 +1112,6 @@ impl Render for FileFinderView {
                             ),
                     ),
                 )
+            )
     }
 }
