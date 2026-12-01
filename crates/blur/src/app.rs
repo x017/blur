@@ -2465,8 +2465,7 @@ impl Render for AppShell {
         }
 
         // Main center content
-        let center_view = match self.mode {
-            WorkspaceMode::Editor => {
+        let editor_view: gpui::AnyElement = {
                 let preview_el = if self.preview_visible {
                     active_ed.as_ref().map(|ed| {
                         let r = ed.read(cx);
@@ -2561,8 +2560,9 @@ impl Render for AppShell {
                             }),
                     )
                     .into_any_element()
-            }
-            WorkspaceMode::FileFinder => self.file_finder.clone().into_any_element(),
+        };
+        let center_view = match self.mode {
+            WorkspaceMode::Editor | WorkspaceMode::FileFinder => editor_view,
             WorkspaceMode::ProtocolsLsp => self.lsp_view.clone().into_any_element(),
             WorkspaceMode::Utilities => self.utilities_view.clone().into_any_element(),
             WorkspaceMode::Theme => self.theme_studio_view.clone().into_any_element(),
@@ -3104,10 +3104,11 @@ impl Render for AppShell {
             .size_full()
             .bg(theme.canvas)
             .text_color(theme.text)
-            // Interface typeface from Settings → Typography (ui.ui_font_family).
+            // Interface typeface + size from Settings → Typography (ui.ui_font_*).
             .when(!ui_cfg.ui_font_family.trim().is_empty(), |d| {
                 d.font_family(ui_cfg.ui_font_family.trim().to_string())
             })
+            .text_size(px(ui_cfg.ui_font_size))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .overflow_hidden()
@@ -3121,6 +3122,17 @@ impl Render for AppShell {
                     .overflow_hidden()
                     .child(canvas_content),
             )
+            // ── File picker overlay: floats over the live editor (not a dark
+            // canvas), so the editor stays visible behind the picker. ──
+            .when(self.mode == WorkspaceMode::FileFinder, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .child(self.file_finder.clone().into_any_element()),
+                )
+            })
             // ── Terminal slide-up (bottom) when open. ──
             .when(self.terminal_visible, |d| {
                 d.child(
