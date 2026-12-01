@@ -3,12 +3,37 @@
 //! The Lucide icon set (`https://lucide.dev`, ISC license) lives in
 //! `crates/blur/assets/icons` and is embedded at compile time so release
 //! binaries need no external files.
+//!
+//! Fonts are embedded too: JetBrains Mono (SIL OFL) is the editor/terminal
+//! monospace family and Geist (SIL OFL) is the default UI chrome family.
+//! They are registered with GPUI's text system at startup (see `app.rs`).
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
 /// Embedded Lucide SVGs, keyed by their `icons/<name>.svg` path.
 pub struct BlurAssets;
+
+/// Monospace family used by the editor and terminal.
+pub const MONO_FONT_FAMILY: &str = "JetBrains Mono";
+/// Sans-serif family used by the UI chrome.
+pub const UI_FONT_FAMILY: &str = "Geist";
+
+/// Registers every bundled font with GPUI's text system so that the
+/// configured family names actually resolve instead of falling back to a
+/// system default. The closure receives the font byte buffers and is
+/// expected to hand them to `Context::text_system().add_fonts`.
+pub fn register_fonts(
+    add_fonts: impl FnOnce(Vec<Cow<'static, [u8]>>) -> Result<()>,
+) -> Result<()> {
+    let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Bold.ttf")),
+    ];
+    add_fonts(fonts)
+}
 
 /// Every icon shipped in `crates/blur/assets/icons`.
 const ICONS: &[&str] = &[

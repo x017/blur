@@ -558,7 +558,11 @@ impl EditorView {
         }
         let trigger_char = matches!(inserted, "." | ":" | ">");
         let (_, prefix) = identifier_prefix_at(&self.buffer, self.selections.primary().head);
-        if trigger_char || (self.lsp_client.is_some() && !prefix.is_empty()) || prefix.len() >= 2 {
+        // Surface completions on an explicit trigger char, or once the user has
+        // typed a meaningful prefix (>= 2 chars). A single character with an
+        // LSP attached must NOT pop the menu instantly — that is noisy while
+        // typing Python identifiers.
+        if trigger_char || prefix.len() >= 2 {
             self.refresh_completion_candidates();
             self.show_completions = !self.candidates.is_empty();
             if trigger_char || self.lsp_client.is_some() {
@@ -995,7 +999,11 @@ impl EditorView {
                     }
                     return;
                 }
-                "enter" | "tab" => {
+                "enter" => {
+                    self.accept_completion(cx);
+                    return;
+                }
+                "tab" if !primary_mod && !shift => {
                     self.accept_completion(cx);
                     return;
                 }
@@ -1346,25 +1354,50 @@ impl EditorView {
                 });
             }
             "tab" if shift => {
-                let deltas = ops::outdent(
-                    &mut self.buffer,
-                    &mut self.selections,
-                    self.settings.tab_size,
-                    self.settings.insert_spaces,
-                );
-                self.after_edit(&deltas, cx);
+                // Shift+Tab: outdent a selection. With just a caret (no
+                // selection) it switches to the previous tab instead, forwarded
+                // to the shell — so tab switching works directly from the editor.
+                let has_selection = self.selections.all().iter().any(|s| !s.is_empty());
+                if has_selection {
+                    let deltas = ops::outdent(
+                        &mut self.buffer,
+                        &mut self.selections,
+                        self.settings.tab_size,
+                        self.settings.insert_spaces,
+                    );
+                    self.after_edit(&deltas, cx);
+                } else {
+                    cx.emit(EditorEvent::GlobalShortcut {
+                        key: "tab".to_string(),
+                        shift: true,
+                        alt: false,
+                        ctrl: false,
+                    });
+                }
             }
             "tab" => {
-                // Plain Tab indents the current line/selection. Tab switching
-                // is Ctrl+Tab (forwarded above). Shift+Tab above still outdents.
+                // Plain Tab: indent a selection. With just a caret (no
+                // selection) it switches to the next tab instead, forwarded to
+                // the shell. This makes tab switching possible directly from the
+                // editor while preserving the indent workflow for selected text.
                 // Auto-indent on Enter is unaffected.
-                let deltas = ops::indent(
-                    &mut self.buffer,
-                    &mut self.selections,
-                    self.settings.tab_size,
-                    self.settings.insert_spaces,
-                );
-                self.after_edit(&deltas, cx);
+                let has_selection = self.selections.all().iter().any(|s| !s.is_empty());
+                if has_selection {
+                    let deltas = ops::indent(
+                        &mut self.buffer,
+                        &mut self.selections,
+                        self.settings.tab_size,
+                        self.settings.insert_spaces,
+                    );
+                    self.after_edit(&deltas, cx);
+                } else {
+                    cx.emit(EditorEvent::GlobalShortcut {
+                        key: "tab".to_string(),
+                        shift: false,
+                        alt: false,
+                        ctrl: false,
+                    });
+                }
             }
             _ => {
                 if !primary_mod && !alt {

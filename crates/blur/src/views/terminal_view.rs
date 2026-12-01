@@ -316,12 +316,57 @@ impl Render for TerminalView {
                         resolve_term_color(cell.fg, &theme, false),
                         resolve_term_color(cell.bg, &theme, true),
                     );
-                    if cell.inverse || is_cursor {
+                    if cell.inverse {
                         std::mem::swap(&mut fg, &mut bg);
-                        if is_cursor {
-                            bg = theme.term_cursor;
-                            fg = theme.on_accent;
+                    }
+
+                    // A focused cursor cell is drawn as a thin vertical caret
+                    // bar overlaid on the character (not an inverted block), so
+                    // the caret is always visible regardless of cell content.
+                    if is_cursor {
+                        // Flush the run accumulated before the cursor cell.
+                        if !cur_text.is_empty() {
+                            runs.push(
+                                div()
+                                    .when(cur_bg != theme.term_bg, |d| d.bg(cur_bg))
+                                    .text_color(cur_fg)
+                                    .when(cur_bold, |d| d.font_weight(FontWeight::BOLD))
+                                    .when(cur_italic, |d| d.italic())
+                                    .child(std::mem::take(&mut cur_text)),
+                            );
                         }
+                        runs.push(
+                            div()
+                                .relative()
+                                .h(px(cell * 1.35))
+                                .flex()
+                                .items_center()
+                                // The character renders first so the caret bar
+                                // (painted after) sits on top of its left edge.
+                                .child(
+                                    div()
+                                        .text_color(fg)
+                                        .when(cell.bold, |d| d.font_weight(FontWeight::BOLD))
+                                        .when(cell.italic, |d| d.italic())
+                                        .child(cell.ch),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(0.0))
+                                        .top(px(0.0))
+                                        .bottom(px(0.0))
+                                        .w(px(2.0))
+                                        .bg(theme.term_cursor),
+                                ),
+                        );
+                        // Reset run state so the next cell starts a fresh run.
+                        cur_text.clear();
+                        cur_fg = fg;
+                        cur_bg = bg;
+                        cur_bold = cell.bold;
+                        cur_italic = cell.italic;
+                        continue;
                     }
 
                     if !cur_text.is_empty()

@@ -170,6 +170,12 @@ impl AppShell {
         config: ConfigStore,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Register bundled fonts (JetBrains Mono for editor/terminal, Geist for
+        // UI chrome) before any view measures or paints text, so the configured
+        // family names resolve instead of falling back to a system default.
+        crate::assets::register_fonts(|fonts| cx.text_system().add_fonts(fonts))
+            .expect("failed to register bundled fonts");
+
         let lang_registry = Arc::new(LanguageRegistry::new());
         let mut commands = CommandRegistry::with_defaults();
 
