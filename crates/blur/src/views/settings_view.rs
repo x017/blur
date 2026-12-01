@@ -382,7 +382,7 @@ fn section_head(title: &str, sub: &str, tag: &str, theme: &Theme) -> gpui::Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.0))
+                .gap(px(14.0))
                 .child(
                     div()
                         .text_size(px(15.0))
@@ -416,7 +416,7 @@ fn toggle_card(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .p(px(12.0))
+        .p(px(16.0))
         .rounded(px(8.0))
         .bg(theme.surface_panel)
         .border_1()
@@ -572,7 +572,7 @@ impl Render for SettingsView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .gap(px(8.0))
+                .gap(px(12.0))
                 .overflow_hidden()
                 .track_scroll(&self.scroll_handle)
                 .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
@@ -605,7 +605,7 @@ impl Render for SettingsView {
                     });
                     div()
                         .id(("set-theme-row", i))
-                        .p(px(12.0))
+                        .p(px(16.0))
                         .rounded(px(8.0))
                         .bg(if active {
                             theme.surface_hover
@@ -639,7 +639,7 @@ impl Render for SettingsView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.0))
+                                        .gap(px(12.0))
                                         .child(
                                             div()
                                                 .text_size(px(13.0))
@@ -735,7 +735,7 @@ impl Render for SettingsView {
                             .flex_shrink_0()
                             .flex()
                             .flex_wrap()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .children(nav_entries.into_iter().enumerate().map(|(i, (key, label, hint))| {
                                 let on = self.nav_tabs.iter().any(|k| k == key);
                                 div()
@@ -753,7 +753,7 @@ impl Render for SettingsView {
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .cursor_pointer()
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -805,7 +805,7 @@ impl Render for SettingsView {
                             .flex_shrink_0()
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .children(top_bar_entries.into_iter().enumerate().map(|(i, (key, label, sub, on))| {
                                 toggle_card(("topbar-card", i), label, sub, on, &theme).on_click(
                                     cx.listener(move |this, _, _, cx| {
@@ -899,13 +899,13 @@ impl Render for SettingsView {
                             .flex_shrink_0()
                             .flex()
                             .flex_wrap()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .children(modes.into_iter().enumerate().map(|(i, (m, title, tag, desc))| {
                                 let active = self.navigation_mode == m;
                                 div()
                                     .id(("set-mod-card", i))
                                     .w(px(268.0))
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
@@ -1002,7 +1002,7 @@ impl Render for SettingsView {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .child(format!(
@@ -1039,7 +1039,7 @@ impl Render for SettingsView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child(
                                                 div()
                                                     .w(px(6.0))
@@ -1058,7 +1058,7 @@ impl Render for SettingsView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(10.0))
+                                            .gap(px(14.0))
                                             .child(kbd(display_keys_label(spec, mac), &theme))
                                             .child(
                                                 div()
@@ -1167,13 +1167,13 @@ impl Render for SettingsView {
                         div()
                             .flex_shrink_0()
                             .flex()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .children(cards.into_iter().map(|(t, title, sub, family)| {
                                 let active = target == t;
                                 div()
                                     .id(("set-font-target", t as u32))
                                     .flex_1()
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(if active {
                                         Theme::with_alpha(theme.accent, 0.14)
@@ -1272,7 +1272,7 @@ impl Render for SettingsView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child(badge(
                                                 format!("→ {target_label}"),
                                                 BadgeTone::Accent,
@@ -1293,7 +1293,7 @@ impl Render for SettingsView {
                                     .py(px(8.0))
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(div().flex_1().child(self.font_filter.clone()))
                                     .when(!self.font_query.trim().is_empty(), |d| {
                                         d.child(
@@ -1346,7 +1346,7 @@ impl Render for SettingsView {
                                             .flex()
                                             .items_center()
                                             .justify_between()
-                                            .gap(px(10.0))
+                                            .gap(px(14.0))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.apply_font(fam.clone(), cx);
                                             }))
@@ -1385,14 +1385,14 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .p(px(12.0))
+                            .p(px(16.0))
                             .rounded(px(8.0))
                             .bg(theme.surface_panel)
                             .border_1()
                             .border_color(Theme::with_alpha(theme.border_strong, 0.4))
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex()
@@ -1402,7 +1402,7 @@ impl Render for SettingsView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child(
                                                 div()
                                                     .text_size(px(12.5))
@@ -1422,7 +1422,7 @@ impl Render for SettingsView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         button("typo-fs-m", "−", ButtonVariant::Secondary, &theme)
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1477,14 +1477,14 @@ impl Render for SettingsView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .p(px(12.0))
+                            .p(px(16.0))
                             .rounded(px(8.0))
                             .bg(theme.surface_panel)
                             .border_1()
                             .border_color(Theme::with_alpha(theme.border_strong, 0.4))
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex()
@@ -1494,7 +1494,7 @@ impl Render for SettingsView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child(
                                                 div()
                                                     .text_size(px(12.5))
@@ -1514,7 +1514,7 @@ impl Render for SettingsView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         button("typo-us-m", "−", ButtonVariant::Secondary, &theme)
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1672,14 +1672,14 @@ impl Render for SettingsView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .p(px(12.0))
+                        .p(px(16.0))
                         .rounded(px(8.0))
                         .bg(theme.surface_panel)
                         .border_1()
                         .border_color(Theme::with_alpha(theme.border_strong, 0.4))
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap(px(12.0))
                         .child(
                             div()
                                 .text_size(px(12.0))
@@ -1745,7 +1745,7 @@ impl Render for SettingsView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .p(px(12.0))
+                        .p(px(16.0))
                         .rounded(px(8.0))
                         .bg(theme.surface_panel)
                         .border_1()
@@ -1775,7 +1775,7 @@ impl Render for SettingsView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.0))
+                                        .gap(px(12.0))
                                         .child(
                                             div()
                                                 .text_size(px(12.5))
@@ -1869,12 +1869,12 @@ impl Render for SettingsView {
                         div()
                             .flex_shrink_0()
                             .flex()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .child(
                                 div()
                                     .id("set-core-typeface-card")
                                     .flex_1()
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
@@ -1922,14 +1922,14 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .w(px(210.0))
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
                                     .border_color(Theme::with_alpha(theme.border_strong, 0.4))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         div()
                                             .flex()
@@ -1991,14 +1991,14 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .w(px(220.0))
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
                                     .border_color(Theme::with_alpha(theme.border_strong, 0.4))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         div()
                                             .flex()
@@ -2062,11 +2062,11 @@ impl Render for SettingsView {
                         div()
                             .flex_shrink_0()
                             .flex()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .child(
                                 div()
                                     .flex_1()
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
@@ -2107,7 +2107,7 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
@@ -2136,14 +2136,14 @@ impl Render for SettingsView {
                             .child(
                                 div()
                                     .w(px(220.0))
-                                    .p(px(12.0))
+                                    .p(px(16.0))
                                     .rounded(px(8.0))
                                     .bg(theme.surface_panel)
                                     .border_1()
                                     .border_color(Theme::with_alpha(theme.border_strong, 0.4))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         div()
                                             .flex()
@@ -2213,7 +2213,7 @@ impl Render for SettingsView {
                         div()
                             .flex_shrink_0()
                             .flex()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .child(
                                 toggle_card(
                                     "set-trim",
@@ -2252,11 +2252,11 @@ impl Render for SettingsView {
         div()
             .size_full()
             .bg(theme.surface)
-            .px(px(36.0))
-            .py(px(20.0))
+            .px(px(52.0))
+            .py(px(34.0))
             .flex()
             .flex_col()
-            .gap(px(18.0))
+            .gap(px(26.0))
             .overflow_hidden()
             // Top Configuration Header (1:1 Stitch)
             .child(
@@ -2276,7 +2276,7 @@ impl Render for SettingsView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(section_label("PREFERENCES", &theme))
                                     .child(div().text_color(Theme::with_alpha(theme.text_muted, 0.4)).child("/"))
                                     .child(div().text_size(px(11.0)).text_color(theme.accent).child("CORE EDITOR & BUFFER"))
@@ -2293,7 +2293,7 @@ impl Render for SettingsView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
+                                    .gap(px(14.0))
                                     .child(
                                         div()
                                             .text_size(theme.scaled(21.0))
@@ -2309,7 +2309,7 @@ impl Render for SettingsView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(
                                 button("set-diff-disk", "↺ Diff with Disk", ButtonVariant::Secondary, &theme)
                                     .on_click(cx.listener(|this, _, _, cx| {

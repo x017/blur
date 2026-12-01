@@ -249,6 +249,10 @@ impl AppShell {
                 this.mode = WorkspaceMode::Editor;
                 cx.notify();
             }
+            FileFinderEvent::Close => {
+                this.mode = WorkspaceMode::Editor;
+                cx.notify();
+            }
         })
         .detach();
 
@@ -2987,63 +2991,27 @@ impl Render for AppShell {
         })
         .collect();
 
-        // Reserve space at the bottom so floating panels (file tree, terminal)
-        // clear the dock: dock height + bottom margin + gap.
+        // Reserve space at the bottom so the floating terminal clears the dock.
         let dock_reserve = theme.scaled(76.0);
 
-        div()
-            .relative()
-            .size_full()
-            .bg(theme.canvas)
-            .text_color(theme.text)
-            // Interface typeface from Settings → Typography (ui.ui_font_family).
-            .when(!ui_cfg.ui_font_family.trim().is_empty(), |d| {
-                d.font_family(ui_cfg.ui_font_family.trim().to_string())
-            })
-            .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down))
-            .overflow_hidden()
-            // ── Full-bleed canvas: the active view fills the whole window. ──
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(center_view),
-            )
-            // ── File-tree slide-over (left) when the navigator is open. ──
-            .when(self.sidebar_visible && self.mode == WorkspaceMode::Editor, |d| {
-                // Translucent backdrop: click off the panel to dismiss it.
-                d.child(
+        // ── Normal docked sidebar (left file explorer) ─────────────────────
+        // A real column in the flex row — not a floating slide-over, no
+        // translucent backdrop. It sits beside the editor like a classic IDE.
+        let sidebar_panel: Option<gpui::AnyElement> =
+            if self.sidebar_visible && self.mode == WorkspaceMode::Editor {
+                Some(
                     div()
-                        .absolute()
-                        .inset_0()
-                        .bg(Theme::with_alpha(theme.canvas, 0.55))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.set_sidebar_visible(false, cx);
-                            }),
-                        ),
-                ).child(
-                    div()
-                        .absolute()
-                        .left(px(12.0))
-                        .top(px(12.0))
-                        .bottom(dock_reserve)
                         .w(px(260.0))
+                        .h_full()
                         .bg(theme.surface_panel)
-                        .border_1()
+                        .border_r_1()
                         .border_color(theme.border)
-                        .rounded(px(12.0))
                         .flex()
                         .flex_col()
                         .overflow_hidden()
                         .child(
                             div()
-                                .p(theme.scaled(12.0))
+                                .p(theme.scaled(14.0))
                                 .flex()
                                 .flex_col()
                                 .gap(theme.scaled(10.0))
@@ -3160,9 +3128,49 @@ impl Render for AppShell {
                                     "{} files",
                                     self.tree_nodes.iter().filter(|n| !n.is_dir).count()
                                 )),
-                        ),
+                        )
+                        .into_any_element(),
                 )
+            } else {
+                None
+            };
+
+        // Canvas: sidebar + editor in a flex row when the navigator is open,
+        // otherwise the active view fills the window on its own.
+        let canvas_content: gpui::AnyElement = match sidebar_panel {
+            Some(sb) => div()
+                .flex()
+                .h_full()
+                .w_full()
+                .overflow_hidden()
+                .child(sb)
+                .child(center_view)
+                .into_any_element(),
+            None => center_view,
+        };
+
+        div()
+            .relative()
+            .size_full()
+            .bg(theme.canvas)
+            .text_color(theme.text)
+            // Interface typeface from Settings → Typography (ui.ui_font_family).
+            .when(!ui_cfg.ui_font_family.trim().is_empty(), |d| {
+                d.font_family(ui_cfg.ui_font_family.trim().to_string())
             })
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .overflow_hidden()
+            // ── Canvas: sidebar + active view, or full-bleed when no sidebar. ──
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(canvas_content),
+            )
             // ── Terminal slide-up (bottom) when open. ──
             .when(self.terminal_visible, |d| {
                 d.child(
@@ -3226,30 +3234,32 @@ impl Render for AppShell {
                     .rounded(px(14.0))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap(theme.scaled(10.0))
+                    .justify_between()
                     .child(
                         div()
-                            .flex_1()
                             .flex()
                             .items_center()
-                            .justify_start()
                             .gap(theme.scaled(7.0))
                             .text_size(theme.scaled(12.0))
                             .text_color(theme.text_secondary)
                             .child(icon("folder", 13.0, theme.text_muted))
                             .child(workspace_name.clone()),
                     )
+                    // Activity icons: absolutely centered so they stay dead-center
+                    // of the dock no matter how wide the side sections are.
                     .child(
                         div()
+                            .absolute()
+                            .left(px(0.0))
+                            .right(px(0.0))
                             .flex()
                             .items_center()
+                            .justify_center()
                             .gap(px(4.0))
                             .children(dock_icons),
                     )
                     .child(
                         div()
-                            .flex_1()
                             .flex()
                             .items_center()
                             .justify_end()

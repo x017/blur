@@ -104,7 +104,7 @@ impl Render for ThemeStudioView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .text_size(px(11.5))
                             .child(div().text_color(theme.text_muted).child("PREFERENCES"))
                             .child(div().text_color(Theme::with_alpha(theme.text_muted, 0.4)).child("/"))
@@ -122,7 +122,7 @@ impl Render for ThemeStudioView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(
                                 button("ts-export", "↓ Export Palette (.toml)", ButtonVariant::Secondary, &theme)
                                     .on_click(cx.listener(|_, _, _, cx| {
@@ -210,7 +210,7 @@ impl Render for ThemeStudioView {
                                                     div()
                                                         .flex()
                                                         .items_center()
-                                                        .gap(px(8.0))
+                                                        .gap(px(12.0))
                                                         .child(
                                                             div()
                                                                 .w(px(6.0))
@@ -252,7 +252,7 @@ impl Render for ThemeStudioView {
                                     .bg(theme.surface_panel)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         div()
                                             .flex()
@@ -360,7 +360,7 @@ impl Render for ThemeStudioView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .child(
                                                         div()
                                                             .w(px(8.0))
@@ -387,7 +387,7 @@ impl Render for ThemeStudioView {
                                     .child(
                                         div()
                                             .flex()
-                                            .gap(px(10.0))
+                                            .gap(px(14.0))
                                             .children(registry.list().iter().enumerate().map(|(i, def)| {
                                                 let is_current = def.name.eq_ignore_ascii_case(&theme.name);
                                                 let name = def.name.clone();
@@ -401,7 +401,7 @@ impl Render for ThemeStudioView {
                                                 div()
                                                     .id(("ts-preset", i))
                                                     .flex_1()
-                                                    .p(px(12.0))
+                                                    .p(px(16.0))
                                                     .rounded(px(6.0))
                                                     .bg(if is_current {
                                                         theme.surface_hover
@@ -424,7 +424,7 @@ impl Render for ThemeStudioView {
                                                     .flex()
                                                     .flex_col()
                                                     .justify_between()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .child(
                                                         div()
                                                             .flex()
@@ -475,7 +475,7 @@ impl Render for ThemeStudioView {
                                                         div()
                                                             .flex()
                                                             .items_center()
-                                                            .gap(px(8.0))
+                                                            .gap(px(12.0))
                                                             .child(
                                                                 div()
                                                                     .w(px(8.0))
@@ -506,7 +506,7 @@ impl Render for ThemeStudioView {
                                             .child(
                                                 div()
                                                     .flex()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .children(geo_options.into_iter().enumerate().map(
                                                         |(i, (title, sub, rad))| {
                                                             let active = self.selected_shape == i;
@@ -640,7 +640,7 @@ impl Render for ThemeStudioView {
                                             .bg(theme.surface_panel)
                                             .flex()
                                             .flex_col()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child(section_label(
                                                 "SYNTAX HIGHLIGHTING TOKEN PALETTE · TREESITTER",
                                                 &theme,
@@ -658,7 +658,7 @@ impl Render for ThemeStudioView {
                                                             div()
                                                                 .flex()
                                                                 .items_center()
-                                                                .gap(px(8.0))
+                                                                .gap(px(12.0))
                                                                 .child(
                                                                     div()
                                                                         .w(px(10.0))
@@ -710,7 +710,7 @@ impl Render for ThemeStudioView {
                                     .bg(theme.canvas)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(10.0))
+                                    .gap(px(14.0))
                                     .overflow_hidden()
                                     .child(
                                         div()
@@ -721,7 +721,7 @@ impl Render for ThemeStudioView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .child(
                                                         div()
                                                             .w(px(8.0))
@@ -751,7 +751,7 @@ impl Render for ThemeStudioView {
                                                     .bg(theme.surface_panel)
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(10.0))
+                                                    .gap(px(14.0))
                                                     .text_size(px(11.0))
                                                     .child(div().text_color(theme.accent).child("● fn"))
                                                     .child(div().text_color(theme.success).child("● str"))
@@ -777,7 +777,7 @@ impl Render for ThemeStudioView {
                                                     .bg(theme.surface_panel)
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .text_size(px(11.5))
                                                     .child(
                                                         div()
@@ -828,7 +828,7 @@ impl Render for ThemeStudioView {
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    .p(px(12.0))
+                                                    .p(px(16.0))
                                                     .flex()
                                                     .flex_col()
                                                     .gap(px(2.0))
@@ -857,7 +857,7 @@ impl Render for ThemeStudioView {
                                                         div()
                                                             .flex()
                                                             .items_center()
-                                                            .gap(px(8.0))
+                                                            .gap(px(12.0))
                                                             .child(div().text_color(theme.accent).child("LIVE REPAINT"))
                                                             .child("|")
                                                             .child("engine.rs"),
@@ -866,7 +866,7 @@ impl Render for ThemeStudioView {
                                                         div()
                                                             .flex()
                                                             .items_center()
-                                                            .gap(px(10.0))
+                                                            .gap(px(14.0))
                                                             .child("UTF-8")
                                                             .child(
                                                                 div()

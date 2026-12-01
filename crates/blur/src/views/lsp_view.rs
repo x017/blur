@@ -119,7 +119,7 @@ impl Render for LspView {
                     )
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
+                    .gap(px(14.0))
                     .child(
                         div()
                             .flex()
@@ -134,7 +134,7 @@ impl Render for LspView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child(
                                                 div()
                                                     .text_size(px(16.0))
@@ -216,11 +216,11 @@ impl Render for LspView {
         div()
             .size_full()
             .bg(theme.surface)
-            .px(px(36.0))
-            .py(px(20.0))
+            .px(px(52.0))
+            .py(px(34.0))
             .flex()
             .flex_col()
-            .gap(px(18.0))
+            .gap(px(26.0))
             .overflow_hidden()
             // Top Architectural Philosophy Banner (1:1 Stitch)
             .child(
@@ -241,7 +241,7 @@ impl Render for LspView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(section_label("SUBSYSTEM ARCHITECTURE", &theme))
                                     .child(div().text_color(Theme::with_alpha(theme.text_muted, 0.4)).child("/"))
                                     .child(div().text_size(px(11.0)).text_color(theme.accent).child("LSP 3.17 Client")),
@@ -268,7 +268,7 @@ impl Render for LspView {
                             .bg(theme.surface_panel)
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(div().w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(theme.success))
                             .child(
                                 div()
@@ -301,7 +301,7 @@ impl Render for LspView {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .overflow_hidden()
                             .id("lsp-daemons-scroll")
                             .track_scroll(&self.daemon_handle)
@@ -380,7 +380,7 @@ impl Render for LspView {
                                                         div()
                                                             .flex()
                                                             .items_center()
-                                                            .gap(px(10.0))
+                                                            .gap(px(14.0))
                                                             .child(
                                                                 div()
                                                                     .text_size(px(19.0))
@@ -405,7 +405,7 @@ impl Render for LspView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .child(
                                                         button(
                                                             "lsp-restart-btn",
@@ -429,7 +429,7 @@ impl Render for LspView {
                                     // 4-col Recessed Connection Diagnostics Bar (#0c0e13)
                                     .child(
                                         div()
-                                            .p(px(12.0))
+                                            .p(px(16.0))
                                             .rounded(px(4.0))
                                             .bg(theme.canvas)
                                             .flex()
@@ -509,7 +509,7 @@ impl Render for LspView {
                                             .bg(theme.surface_panel)
                                             .flex()
                                             .flex_col()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .overflow_hidden()
                                             .child(
                                                 div()
@@ -542,7 +542,7 @@ impl Render for LspView {
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    .p(px(12.0))
+                                                    .p(px(16.0))
                                                     .rounded(px(4.0))
                                                     .bg(theme.canvas)
                                                     .font_family(theme.mono_font.clone())
@@ -585,7 +585,7 @@ impl Render for LspView {
                                             .bg(theme.surface_panel)
                                             .flex()
                                             .flex_col()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .overflow_hidden()
                                             .child(
                                                 div()
@@ -616,7 +616,7 @@ impl Render for LspView {
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    .p(px(12.0))
+                                                    .p(px(16.0))
                                                     .rounded(px(4.0))
                                                     .bg(theme.canvas)
                                                     .font_family(theme.mono_font.clone())
