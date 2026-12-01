@@ -2205,8 +2205,8 @@ impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::global(cx).clone();
         window.set_rem_size(px(16.0 * theme.ui_scale));
-        // First paint: nothing holds keyboard focus yet, so shortcut keystrokes
-        // (⌘K, ⌘⇧P …) are dropped until the user clicks — focus the shell root.
+
+        // ── Focus management ───────────────────────────────────────────────
         if !self.focus_bootstrapped {
             self.focus_bootstrapped = true;
             window.focus(&self.focus_handle);
@@ -2215,7 +2215,6 @@ impl Render for AppShell {
             self.restore_focus = false;
             window.focus(&self.focus_handle);
         }
-        // Deferred focus from subscription-driven shortcuts (no Window there).
         if self.pending_overlay_focus {
             self.pending_overlay_focus = false;
             if self.overlay != OverlayMode::None {
@@ -2246,6 +2245,13 @@ impl Render for AppShell {
         }
         let active_ed = self.tabs.get(self.active_tab).cloned();
 
+        // ── Design tokens (single source of truth for the shell) ───────────
+        // Radius scale: 4 controls · 6 panels · 8 floating · 10 dialogs.
+        let r_ctrl = px(4.0);
+        let r_panel = px(6.0);
+        let r_float = px(8.0);
+
+        // ── Derived chrome data ───────────────────────────────────────────
         let (active_lang, active_mode_label, _active_dirty) = if let Some(ed) = &active_ed {
             let r = ed.read(cx);
             (
@@ -2257,8 +2263,33 @@ impl Render for AppShell {
             ("plain".into(), "NORMAL", false)
         };
 
-        // File tab bar: one chip per open buffer so multiple files stay visible
-        // and reachable (click to switch, × or middle-click to close).
+        let ui_cfg = self.config.settings().ui.clone();
+        let workspace_name = self
+            .workspace_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("workspace")
+            .to_string();
+
+        let active_path = active_ed
+            .as_ref()
+            .and_then(|e| e.read(cx).path().map(Path::to_path_buf));
+
+        let breadcrumb = active_ed
+            .as_ref()
+            .and_then(|ed| ed.read(cx).path())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("no file")
+            .to_string();
+        let (diag_errors, diag_warnings) = active_ed
+            .as_ref()
+            .map(|ed| ed.read(cx).diagnostic_counts())
+            .unwrap_or((0, 0));
+        let file_count = self.tree_nodes.iter().filter(|n| !n.is_dir).count();
+        let cursor_pos_text = format!("Ln {}, Col {}", self.cursor_line + 1, self.cursor_col + 1);
+
+        // ── Tab strip ──────────────────────────────────────────────────────
         let tab_strip_el: Option<gpui::AnyElement> = if self.tabs.is_empty() {
             None
         } else {
@@ -2269,8 +2300,6 @@ impl Render for AppShell {
                 let dirty = r.is_dirty();
                 let active = i == self.active_tab;
                 let close_idx = i;
-                // Shared flag so the tab's click handler can tell whether the
-                // press started on its × close button (which closes first).
                 let pressed_close = Arc::new(AtomicBool::new(false));
                 let flag_for_activate = pressed_close.clone();
                 tab_els.push(
@@ -2278,10 +2307,11 @@ impl Render for AppShell {
                         .id(("file-tab", i))
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
-                        .px(px(10.0))
-                        .h(px(30.0))
-                        .rounded(px(4.0))
+                        .gap(px(7.0))
+                        .px(px(11.0))
+                        .h(px(32.0))
+                        .min_w(px(120.0))
+                        .rounded(r_ctrl)
                         .border_1()
                         .border_color(if active {
                             theme.accent
@@ -2289,11 +2319,11 @@ impl Render for AppShell {
                             gpui::transparent_black()
                         })
                         .bg(if active {
-                            Theme::with_alpha(theme.accent, 0.14)
+                            Theme::with_alpha(theme.accent, 0.12)
                         } else {
                             gpui::transparent_black()
                         })
-                        .hover(|s| s.bg(theme.surface_elevated))
+                        .hover(|s| s.bg(theme.surface_hover))
                         .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,
@@ -2374,41 +2404,7 @@ impl Render for AppShell {
             )
         };
 
-        // Customizable header: only tabs enabled in Settings → Tabs & Page Navigation.
-        let ui_cfg = self.config.settings().ui.clone();
-        // View navigation (Git / LSP / Utilities / Settings) flows through the
-        // command palette — keyboard-first, no persistent nav chrome.
-
-        let workspace_name = self
-            .workspace_root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("workspace")
-            .to_string();
-
-        // Sidebar file explorer (exact Stitch serene left drawer: w-64, bg-surface-container-low)
-        let active_path = active_ed
-            .as_ref()
-            .and_then(|e| e.read(cx).path().map(Path::to_path_buf));
-
-        // ── Derived chrome data (toolbar breadcrumb + status bar) ─────────
-        // Mac §12 typography scale + §14 density: 13pt rows, 11pt secondary.
-        let breadcrumb = active_ed
-            .as_ref()
-            .and_then(|ed| ed.read(cx).path())
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("no file")
-            .to_string();
-        let (diag_errors, diag_warnings) = active_ed
-            .as_ref()
-            .map(|ed| ed.read(cx).diagnostic_counts())
-            .unwrap_or((0, 0));
-        let file_count = self.tree_nodes.iter().filter(|n| !n.is_dir).count();
-        let cursor_pos_text = format!("Ln {}, Col {}", self.cursor_line + 1, self.cursor_col + 1);
-
-        // Sidebar filter: keep matches plus their ancestors, and any children
-        // of a matched directory so context survives narrowing.
+        // ── Sidebar tree rows (with right-click context menu) ─────────────
         let filter_q = self.tree_query.trim().to_lowercase();
         let visible_nodes: Vec<&TreeNode> = if filter_q.is_empty() {
             self.tree_nodes.iter().collect()
@@ -2444,8 +2440,6 @@ impl Render for AppShell {
                 let is_expanded = self.expanded_dirs.contains(&node.path);
                 let path = node.path.clone();
                 let is_dir = node.is_dir;
-                // Separate clone for the right-click menu — `path` is moved
-                // into the row's click handler below.
                 let ctx_path = path.clone();
                 let indent = node.depth as f32 * 14.0;
                 let icon_el = if is_dir {
@@ -2485,19 +2479,19 @@ impl Render for AppShell {
                                     .flex()
                                     .items_center()
                                     .child(if is_dir {
-                                    icon(
-                                        if is_expanded {
-                                            "chevron-down"
-                                        } else {
-                                            "chevron-right"
-                                        },
-                                        10.0,
-                                        Theme::with_alpha(theme.text_muted, 0.7),
-                                    )
-                                    .into_any_element()
-                                } else {
-                                    div().into_any_element()
-                                }),
+                                        icon(
+                                            if is_expanded {
+                                                "chevron-down"
+                                            } else {
+                                                "chevron-right"
+                                            },
+                                            10.0,
+                                            Theme::with_alpha(theme.text_muted, 0.7),
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        div().into_any_element()
+                                    }),
                             )
                             .child(icon_el.flex_shrink_0())
                             .child(
@@ -2522,9 +2516,8 @@ impl Render for AppShell {
                     .when(is_active, |d| {
                         d.child(badge("mod", BadgeTone::Success, &theme))
                     })
-                    // Right-click context menu (Mac §8): Open / New File (dirs) /
-                    // Copy Path / Delete. MouseDownEvent.position is in window
-                    // coordinates, so the popover lands at the cursor.
+                    // Right-click context menu. MouseDownEvent.position is in
+                    // window coordinates, so the popover lands at the cursor.
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.ctx_menu = Some(CtxMenu {
                             pos_x: f32::from(event.position.x),
@@ -2548,7 +2541,7 @@ impl Render for AppShell {
             );
         }
 
-        // Main center content
+        // ── Editor / center view ──────────────────────────────────────────
         let editor_view: gpui::AnyElement = {
                 let preview_el = if self.preview_visible {
                     active_ed.as_ref().map(|ed| {
@@ -2571,10 +2564,6 @@ impl Render for AppShell {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    // Slim contextual action bar — only the on-demand toggles
-                    // (Preview / Terminal). The file tabs sit directly beneath it;
-                    // navigation, status, and the palette live in the bottom dock.
-                    // No breadcrumb.
                     .child(
                         div()
                             .w_full()
@@ -2619,10 +2608,7 @@ impl Render for AppShell {
                                 })),
                             ),
                     )
-                    // File tab bar: one chip per open buffer so multiple files
-                    // stay visible and reachable.
                     .when_some(tab_strip_el, |d, el| d.child(el))
-                    // Editor + optional native viewer split
                     .child(
                         div()
                             .flex_1()
@@ -2653,13 +2639,12 @@ impl Render for AppShell {
             WorkspaceMode::Settings => self.settings_view.clone().into_any_element(),
         };
 
-        // Overlay modal (Command Palette or Theme Switcher matching Stitch 1:1)
+        // ── Overlay modal ───────────────────────────────────────────────────
         let overlay_el = match self.overlay {
             OverlayMode::None => None,
             OverlayMode::CommandPalette => {
                 let q = self.palette_input.read(cx).value().to_string();
                 let matches = self.commands.fuzzy_search(&q);
-                // First keyboard hint per command (Stitch: kbd caps on every row).
                 let nav_mode = self.config.settings().editor.navigation_mode;
                 let mac = cfg!(target_os = "macos");
                 let mut key_hints: std::collections::HashMap<String, String> =
@@ -2685,7 +2670,6 @@ impl Render for AppShell {
                             let hint = key_hints.get(&cmd.id).cloned();
                             let row_bg = theme.surface_elevated;
                             let mut out: Vec<gpui::Stateful<gpui::Div>> = Vec::new();
-                            // Section header before the first row of each category.
                             if seen.insert(cmd.category.clone()) {
                                 out.push(
                                     div()
@@ -2703,7 +2687,7 @@ impl Render for AppShell {
                                     .id(("pal-cmd", i))
                                     .h(px(30.0))
                                     .px(px(10.0))
-                                    .rounded(px(4.0))
+                                    .rounded(r_ctrl)
                                     .flex()
                                     .items_center()
                                     .gap(px(9.0))
@@ -2723,7 +2707,6 @@ impl Render for AppShell {
                                             this.run_command(&cmd_id, cx);
                                         }),
                                     )
-                                    // Left indicator bar (active = accent).
                                     .child(
                                         div()
                                             .w(px(3.0))
@@ -2836,7 +2819,13 @@ impl Render for AppShell {
                                             .child(def.description.clone()),
                                     ),
                             )
-                            .child(div().flex().items_center().gap(px(6.0)).children(swatches))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .children(swatches),
+                            )
                     })
                     .collect();
 
@@ -2971,7 +2960,7 @@ impl Render for AppShell {
                                     .gap(px(8.0))
                                     .child(
                                         icon("chevron-right", 11.0, theme.warning)
-                                            .flex_shrink_0()
+                                            .flex_shrink_0(),
                                     )
                                     .child(
                                         div()
@@ -3028,24 +3017,19 @@ impl Render for AppShell {
             }
         };
 
-        // ── Normal docked sidebar (left file explorer) ─────────────────────
-        // A real column in the flex row — not a floating slide-over, no
-        // translucent backdrop. It sits beside the editor like a classic IDE.
+        // ── Sidebar file explorer (docked, real column) ───────────────────
         let sidebar_panel: Option<gpui::AnyElement> =
             if self.sidebar_visible && self.mode == WorkspaceMode::Editor {
                 Some(
                     div()
-                        // Mac §2 sidebar: 220pt (200–240 sweet spot).
                         .w(px(220.0))
                         .h_full()
-                        // Mac §13 material: translucent sidebar surface.
                         .bg(Theme::with_alpha(theme.surface_panel, 0.86))
                         .border_r_1()
                         .border_color(theme.border)
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        // Section header in small caps (Mac §2 sidebar typography).
                         .child(
                             div()
                                 .px(theme.scaled(14.0))
@@ -3068,7 +3052,6 @@ impl Render for AppShell {
                                 .flex()
                                 .flex_col()
                                 .gap(theme.scaled(10.0))
-                                // Navigator header: project name + new/collapse.
                                 .child(
                                     div()
                                         .flex()
@@ -3097,7 +3080,7 @@ impl Render for AppShell {
                                                         .id("new-file-sidebar")
                                                         .px(theme.scaled(6.0))
                                                         .py(theme.scaled(3.0))
-                                                        .rounded(px(theme.scaled(5.0).into()))
+                                                        .rounded(r_ctrl)
                                                         .hover(|s| s.bg(theme.surface_hover))
                                                         .cursor_pointer()
                                                         .on_mouse_down(
@@ -3117,7 +3100,7 @@ impl Render for AppShell {
                                                         .id("collapse-sidebar")
                                                         .px(theme.scaled(6.0))
                                                         .py(theme.scaled(3.0))
-                                                        .rounded(px(theme.scaled(5.0).into()))
+                                                        .rounded(r_ctrl)
                                                         .hover(|s| s.bg(theme.surface_hover))
                                                         .cursor_pointer()
                                                         .on_mouse_down(
@@ -3130,11 +3113,10 @@ impl Render for AppShell {
                                                 ),
                                         ),
                                 )
-                                // Quick filter — narrows the tree to matching names/paths.
                                 .child(
                                     div()
                                         .id("sidebar-tree-filter")
-                                        .rounded(px(6.0))
+                                        .rounded(r_ctrl)
                                         .bg(theme.surface)
                                         .border_1()
                                         .border_color(theme.border)
@@ -3142,7 +3124,6 @@ impl Render for AppShell {
                                         .py(px(3.0))
                                         .child(self.tree_filter.clone()),
                                 )
-                                // Directory Hierarchy
                                 .child(
                                     div()
                                         .id("sidebar-tree-scroll")
@@ -3168,7 +3149,6 @@ impl Render for AppShell {
                                         .children(tree_rows),
                                 ),
                         )
-                        // Footer: sidebar toggle hint (Mac §5 — shortcut hints are UI).
                         .child(
                             div()
                                 .px(theme.scaled(12.0))
@@ -3181,7 +3161,7 @@ impl Render for AppShell {
                                 .text_size(theme.scaled(10.5))
                                 .text_color(theme.text_muted)
                                 .child("Sidebar")
-                                .child(kbd("⌘B", &theme)),
+                                .child(kbd("\u{2318}B", &theme)),
                         )
                         .into_any_element(),
                 )
@@ -3189,10 +3169,7 @@ impl Render for AppShell {
                 None
             };
 
-        // ── Unified toolbar / title bar (Mac §3) ────────────────────────────
-        // Left: sidebar toggle + workspace title (+ active-file breadcrumb).
-        // Right (primaryAction): Command Palette (⌘K), Theme, Settings (⌘,).
-        // Hover states on every control (Mac §7); material translucency (§13).
+        // ── Unified title bar ──────────────────────────────────────────────
         let toolbar_el = div()
             .id("toolbar")
             .w_full()
@@ -3276,8 +3253,7 @@ impl Render for AppShell {
             )
             .into_any_element();
 
-        // ── Status bar (Mac §10 / IDE convention) ────────────────────────────
-        // Left: mode · language · cursor. Right: diagnostics · file count.
+        // ── Status bar ─────────────────────────────────────────────────────
         let status_bar_el = div()
             .id("status-bar")
             .w_full()
@@ -3302,21 +3278,18 @@ impl Render for AppShell {
                     .gap(theme.scaled(14.0))
                     .child(
                         if diag_errors > 0 {
-                            status_item(format!("✕ {} errors", diag_errors), theme.error)
+                            status_item(format!("\u{2715} {} errors", diag_errors), theme.error)
                         } else if diag_warnings > 0 {
-                            status_item(format!("⚠ {} warnings", diag_warnings), theme.warning)
+                            status_item(format!("\u{26a0} {} warnings", diag_warnings), theme.warning)
                         } else {
-                            status_item("✓ no problems", theme.success)
+                            status_item("\u{2713} no problems", theme.success)
                         },
                     )
                     .child(status_item(format!("{} files", file_count), theme.text_muted)),
             )
             .into_any_element();
 
-        // ── Right-click context menu popover (Mac §8) for sidebar file rows ──
-        // Built here (not inside the when_some closure) so cx.listener binds to
-        // the shell entity without borrow conflicts. A full-window transparent
-        // scrim closes the menu on outside click; the popover stops propagation.
+        // ── Right-click context menu popover ──────────────────────────────
         let ctx_menu_el: Option<gpui::AnyElement> = self.ctx_menu.as_ref().map(|menu| {
             let path = menu.path.clone();
             let is_dir = menu.is_dir;
@@ -3341,7 +3314,7 @@ impl Render for AppShell {
                         .bg(theme.surface_elevated)
                         .border_1()
                         .border_color(theme.border_strong)
-                        .rounded(px(6.0))
+                        .rounded(r_panel)
                         .flex()
                         .flex_col()
                         .overflow_hidden()
@@ -3387,6 +3360,7 @@ impl Render for AppShell {
                 .into_any_element()
         });
 
+        // ── Root assembly ──────────────────────────────────────────────────
         div()
             .relative()
             .size_full()
@@ -3394,7 +3368,6 @@ impl Render for AppShell {
             .text_color(theme.text)
             .flex()
             .flex_col()
-            // Interface typeface + size from Settings → Typography (ui.ui_font_*).
             .when(!ui_cfg.ui_font_family.trim().is_empty(), |d| {
                 d.font_family(ui_cfg.ui_font_family.trim().to_string())
             })
@@ -3402,9 +3375,7 @@ impl Render for AppShell {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .overflow_hidden()
-            // ── Unified toolbar (Mac §3) ──
             .child(toolbar_el)
-            // ── Main area: sidebar + active view (Mac §2 sidebar pattern) ──
             .child(
                 match sidebar_panel {
                     Some(sb) => div()
@@ -3417,6 +3388,7 @@ impl Render for AppShell {
                         .child(center_view)
                         .into_any_element(),
                     None => div()
+                        .flex()
                         .flex_1()
                         .min_h_0()
                         .w_full()
@@ -3425,10 +3397,8 @@ impl Render for AppShell {
                         .into_any_element(),
                 },
             )
-            // ── Status bar (Mac §10) ──
             .child(status_bar_el)
-            // ── File picker overlay: floats over the live editor (not a dark
-            // canvas), so the editor stays visible behind the picker. ──
+            // File picker overlay: floats over the live editor (no dark canvas).
             .when(self.mode == WorkspaceMode::FileFinder, |d| {
                 d.child(
                     div()
@@ -3438,65 +3408,53 @@ impl Render for AppShell {
                         .child(self.file_finder.clone().into_any_element()),
                 )
             })
-            // ── Terminal slide-up (bottom) when open. ──
+            // Terminal slide-up (bottom), above the status bar.
             .when(self.terminal_visible, |d| {
                 d.child(
                     div()
                     .absolute()
                     .left(px(12.0))
                     .right(px(12.0))
-                    // Sit above the 22pt status bar so both stay visible.
                     .bottom(theme.scaled(34.0))
                     .h(theme.scaled(230.0))
-                        .bg(theme.surface_panel)
-                        .border_1()
-                        .border_color(theme.border_strong)
-                        .rounded(px(12.0))
-                        .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .w_full()
-                                .h(theme.scaled(30.0))
-                                .px(theme.scaled(14.0))
-                                .bg(theme.surface)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(section_label("TERMINAL · PTY", &theme))
-                                .child(
-                                    button(
-                                        "term-close",
-                                        "Hide",
-                                        ButtonVariant::Ghost,
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        // Drop the session on close: reopening must
-                                        // spawn a fresh PTY, not resurrect a dead one.
-                                        this.terminal_visible = false;
-                                        this.terminal_view = None;
-                                        cx.notify();
-                                    })),
-                                ),
-                        )
-                        .when_some(self.terminal_view.clone(), |d, tv| {
-                            d.child(div().flex_1().overflow_hidden().child(tv))
-                        }),
+                    .bg(theme.surface_panel)
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .rounded(r_float)
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .w_full()
+                            .h(theme.scaled(30.0))
+                            .px(theme.scaled(14.0))
+                            .bg(theme.surface)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(section_label("TERMINAL \u{00b7} PTY", &theme))
+                            .child(
+                                button(
+                                    "term-close",
+                                    "Hide",
+                                    ButtonVariant::Ghost,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.terminal_visible = false;
+                                    this.terminal_view = None;
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .when_some(self.terminal_view.clone(), |d, tv| {
+                        d.child(div().flex_1().overflow_hidden().child(tv))
+                    }),
                 )
             })
-            // Floating Modal Overlay
+            // Floating modal overlay.
             .when_some(overlay_el, |d, el| {
-                // Overlays (command palette, theme switcher, dialogs) render in
-                // the EDITOR typeface — not the interface font the shell root
-                // carries — so the palette matches the buffer's typography.
-                // The wrapper is absolutely positioned over the full window:
-                // GPUI defaults every div to Position::Relative, so an
-                // `absolute()` child resolves its containing block to its
-                // immediate parent. An in-flow wrapper would sit below the
-                // other floating panels and be clipped by the shell root's
-                // overflow, making the whole overlay invisible.
                 let s = self.config.settings();
                 let font = if s.editor.font_family.trim().is_empty() {
                     theme.mono_font.clone()
@@ -3511,9 +3469,8 @@ impl Render for AppShell {
                         .child(el),
                 )
             })
-            // Right-click context menu popover (Mac §8) for sidebar file rows.
             .when_some(ctx_menu_el, |d, el| d.child(el))
-            // Toast Notification Stack
+            // Toast notification stack.
             .when(!self.notifications.is_empty(), |d| {
                 d.child(
                     div()
@@ -3533,7 +3490,7 @@ impl Render for AppShell {
     }
 }
 
-/// Glyph + tint for a command-palette row (Stitch icon-per-command treatment).
+/// Glyph + tint for a command-palette row (icon-per-command treatment).
 /// Lucide icon name (see `crates/blur/assets/icons`) + tint for a command.
 fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui::Hsla) {
     match id {
@@ -3605,8 +3562,8 @@ fn render_file_icon(name: &str, active: bool, theme: &Theme) -> gpui::Svg {
     icon(glyph, 12.0, color)
 }
 
-/// A compact square icon button for the unified toolbar (Mac §3).
-/// Hover state is information (Mac §7) — every toolbar control responds.
+/// A compact square icon button for the unified title bar.
+/// Hover state is information — every toolbar control responds.
 fn toolbar_icon_btn(
     id: impl Into<gpui::ElementId>,
     icon_name: &str,
@@ -3626,7 +3583,7 @@ fn toolbar_icon_btn(
         .child(icon(icon_name, 15.0, color))
 }
 
-/// A single row in a right-click context menu (Mac §8).
+/// A single row in a right-click context menu.
 /// Destructive items render in the error tone and sit last.
 /// Returns a styled stateful row; the caller attaches the click handler.
 fn ctx_menu_item(
@@ -3661,12 +3618,11 @@ fn render_modal_shell(
     on_dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let row_count = rows.len();
+    let r_dialog = theme.scaled(10.0);
     div()
         .id("modal-scrim")
         .absolute()
         .inset_0()
-        // Solid scrim for click-to-dismiss. No frosted veils — the skill
-        // forbids glassmorphism/unnecessary blur; a clean dim is enough.
         .bg(theme.scrim)
         .flex()
         .justify_center()
@@ -3678,15 +3634,13 @@ fn render_modal_shell(
                 .relative()
                 .w(theme.scaled(640.0))
                 .max_h(theme.scaled(460.0))
-                .rounded(theme.scaled(10.0))
-                // Clean elevated surface with a restrained border — no translucency.
+                .rounded(r_dialog)
                 .bg(theme.surface)
                 .border_1()
                 .border_color(theme.border)
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                // Keep clicks inside the palette from bubbling to the dismiss scrim.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
@@ -3735,9 +3689,9 @@ fn render_modal_shell(
                                 .flex()
                                 .items_center()
                                 .gap(theme.scaled(8.0))
-                                .child(kbd("↑↓", theme))
+                                .child(kbd("\u2191\u2193", theme))
                                 .child("navigate")
-                                .child(kbd("↵", theme))
+                                .child(kbd("\u21a9", theme))
                                 .child("select")
                                 .child(kbd("esc", theme))
                                 .child("dismiss"),
