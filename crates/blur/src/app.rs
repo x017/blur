@@ -36,8 +36,8 @@ use blur_ui::{
 };
 use blur_workspace::{list_dir, ListOptions};
 use gpui::{
-    div, prelude::*, px, ClipboardItem, Context, ContextMenuEvent, Entity, FocusHandle, Focusable,
-    FontWeight, KeyDownEvent, MouseButton, ScrollDelta, ScrollHandle, ScrollWheelEvent, Window,
+    div, prelude::*, px, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta, ScrollHandle, ScrollWheelEvent, Window,
 };
 
 use crate::views::file_finder::{FileFinderEvent, FileFinderView, FinderMode};
@@ -2523,11 +2523,12 @@ impl Render for AppShell {
                         d.child(badge("mod", BadgeTone::Success, &theme))
                     })
                     // Right-click context menu (Mac §8): Open / New File (dirs) /
-                    // Copy Path / Delete. Position captured in window coords.
-                    .on_context_menu(cx.listener(move |this, event: &ContextMenuEvent, _, cx| {
+                    // Copy Path / Delete. MouseDownEvent.position is in window
+                    // coordinates, so the popover lands at the cursor.
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.ctx_menu = Some(CtxMenu {
-                            pos_x: f32::from(event.page_position.x),
-                            pos_y: f32::from(event.page_position.y),
+                            pos_x: f32::from(event.position.x),
+                            pos_y: f32::from(event.position.y),
                             path: ctx_path.clone(),
                             is_dir,
                         });
