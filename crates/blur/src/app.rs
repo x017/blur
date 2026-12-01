@@ -2246,11 +2246,10 @@ impl Render for AppShell {
         let active_ed = self.tabs.get(self.active_tab).cloned();
 
         // ── Design tokens ──────────────────────────────────────────────────
-        // Radius scale: 4 controls · 6 panels · 8 rail/floating · 10 dialogs.
+        // Radius scale: 4 controls · 6 panels · 8 rail/floating.
         let r_ctrl = px(4.0);
         let r_panel = px(6.0);
         let r_rail = px(8.0);
-        let r_dialog = theme.scaled(10.0);
 
         // ── Derived chrome data ───────────────────────────────────────────
         let (active_lang, active_mode_label, _active_dirty) = if let Some(ed) = &active_ed {
@@ -3778,9 +3777,9 @@ fn render_modal_shell(
                                 .flex()
                                 .items_center()
                                 .gap(theme.scaled(8.0))
-                                .child(kbd("\u2191\u2193", theme))
+                                .child(kbd("\u{2191}\u{2193}", theme))
                                 .child("navigate")
-                                .child(kbd("\u21a9", theme))
+                                .child(kbd("\u{21a9}", theme))
                                 .child("select")
                                 .child(kbd("esc", theme))
                                 .child("dismiss"),
