@@ -1,19 +1,6 @@
-<p align="center">
-  <img src="docs/blur-logo.svg" alt="Blur" width="280">
-</p>
-
 # Blur
 
 **Blur** is a native, lightweight, cross-platform development environment built entirely with **Rust** and **GPUI** — with zero WebView, HTML, CSS, or JavaScript frontend, zero built-in AI dependencies, and zero mandatory cloud services or marketplaces.
-
-## Highlights
-
-- **Command palette** (`Ctrl+K` / `Ctrl+Shift+P`) with category sections, keyboard-hint caps, and a frosted overlay — plus Quick Open, project search, and a theme switcher.
-- **Native editor**: incremental Tree-sitter highlighting for 16 grammars, code folding, multi-cursor, hover/definition/references/rename, find & replace, inline **git blame**, and Standard/Vim/Emacs navigation.
-- **Git built in**: status, commit log with visual DAG lanes, hunk/line staging, stash, a 2-way/diff3 conflict editor, and a commit-graph view.
-- **Integrated terminal**, **DAP debugging**, and generic **LSP 3.17** support for any language server — including a Django/Python bootstrap that detects stub-less projects and sets up `django-stubs` into the project venv.
-- **Font picker & Theme Studio**: choose the editor/UI/terminal typeface and accent from Settings, or press `Ctrl+,`.
-- **Lazy & local**: services start on demand; configuration is layered TOML (`~/.config/blur/config.toml` + `.blur/config.toml`); extensions are sandboxed Lua.
 
 ## Core Principles
 
@@ -21,7 +8,7 @@
 - **Lightweight & Lazy**: Expensive services (language servers, PTYs, debug adapters, file watchers) start only when needed.
 - **Universal**: Generic LSP 3.17 and DAP clients support any external language server or debug adapter.
 - **Modular**: 15 focused workspace crates separating pure-Rust services from GPUI presentation.
-- **Offline-first & Local**: Layered TOML configuration, local workspace persistence, and local/Git-installed Lua extensions.
+- **Offline-first & Local**: Layered TOML configuration (`~/.config/blur/config.toml` + `.blur/config.toml`), local workspace persistence, and local/Git-installed Lua extensions.
 
 ## Workspace Crates
 
@@ -53,8 +40,6 @@ cargo test --workspace
 cargo run -p blur -- /path/to/project
 ```
 
-Configuration lives in `~/.config/blur/config.toml` (user) layered over `.blur/config.toml` (workspace).
-
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -71,12 +56,3 @@ Configuration lives in `~/.config/blur/config.toml` (user) layered over `.blur/c
 | `F12` / `gd` (Vim) | Go to Definition |
 | `Ctrl+,` | System Settings & Theme Studio |
 | `Ctrl+Q` | Quit |
-
-## Documentation
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system architecture and crate boundaries
-- [`docs/CONTRACTS.md`](docs/CONTRACTS.md) — trait contracts between layers
-
-## License
-
-Licensed under either of [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0) or the MIT license (`MIT OR Apache-2.0`, see `Cargo.toml`), at your option.

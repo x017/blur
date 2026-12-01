@@ -5,10 +5,7 @@ use std::path::Path;
 use blur_lsp::{builtin_server_presets, find_executable, LspManager, ServerConfig, ServerInfo};
 use blur_theme::Theme;
 use blur_ui::{badge, button, section_label, BadgeTone, ButtonVariant};
-use gpui::{
-    div, prelude::*, px, Context, FontWeight, MouseButton, ScrollDelta, ScrollHandle,
-    ScrollWheelEvent, Window,
-};
+use gpui::{div, prelude::*, px, Context, FontWeight, MouseButton, Window};
 
 struct ShowcaseDaemon {
     name: &'static str,
@@ -54,8 +51,6 @@ pub struct LspView {
     presets: Vec<ServerConfig>,
     selected_name: String,
     _dap_configs: Vec<blur_dap::LaunchConfig>,
-    /// Wheel-scroll handle for the registered-daemons list.
-    daemon_handle: ScrollHandle,
 }
 
 impl LspView {
@@ -67,7 +62,6 @@ impl LspView {
             presets,
             selected_name: "rust-analyzer".to_string(),
             _dap_configs: dap_configs,
-            daemon_handle: ScrollHandle::new(),
         }
     }
 }
@@ -119,7 +113,7 @@ impl Render for LspView {
                     )
                     .flex()
                     .flex_col()
-                    .gap(px(14.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex()
@@ -134,7 +128,7 @@ impl Render for LspView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(12.0))
+                                            .gap(px(8.0))
                                             .child(
                                                 div()
                                                     .text_size(px(16.0))
@@ -216,11 +210,11 @@ impl Render for LspView {
         div()
             .size_full()
             .bg(theme.surface)
-            .px(px(52.0))
-            .py(px(34.0))
+            .px(px(36.0))
+            .py(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(26.0))
+            .gap(px(18.0))
             .overflow_hidden()
             // Top Architectural Philosophy Banner (1:1 Stitch)
             .child(
@@ -241,7 +235,7 @@ impl Render for LspView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(12.0))
+                                    .gap(px(8.0))
                                     .child(section_label("SUBSYSTEM ARCHITECTURE", &theme))
                                     .child(div().text_color(Theme::with_alpha(theme.text_muted, 0.4)).child("/"))
                                     .child(div().text_size(px(11.0)).text_color(theme.accent).child("LSP 3.17 Client")),
@@ -268,7 +262,7 @@ impl Render for LspView {
                             .bg(theme.surface_panel)
                             .flex()
                             .items_center()
-                            .gap(px(12.0))
+                            .gap(px(8.0))
                             .child(div().w(px(8.0)).h(px(8.0)).rounded(px(4.0)).bg(theme.success))
                             .child(
                                 div()
@@ -301,22 +295,8 @@ impl Render for LspView {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .gap(px(12.0))
+                            .gap(px(8.0))
                             .overflow_hidden()
-                            .id("lsp-daemons-scroll")
-                            .track_scroll(&self.daemon_handle)
-                            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
-                                let dy = match event.delta {
-                                    ScrollDelta::Lines(pt) => pt.y * 24.0,
-                                    ScrollDelta::Pixels(pt) => f32::from(pt.y),
-                                };
-                                let cur = this.daemon_handle.offset();
-                                this.daemon_handle.set_offset(gpui::Point {
-                                    x: cur.x,
-                                    y: cur.y + px(dy),
-                                });
-                                cx.notify();
-                            }))
                             .child(
                                 div()
                                     .px(px(4.0))
@@ -380,7 +360,7 @@ impl Render for LspView {
                                                         div()
                                                             .flex()
                                                             .items_center()
-                                                            .gap(px(14.0))
+                                                            .gap(px(10.0))
                                                             .child(
                                                                 div()
                                                                     .text_size(px(19.0))
@@ -405,7 +385,7 @@ impl Render for LspView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(12.0))
+                                                    .gap(px(8.0))
                                                     .child(
                                                         button(
                                                             "lsp-restart-btn",
@@ -429,7 +409,7 @@ impl Render for LspView {
                                     // 4-col Recessed Connection Diagnostics Bar (#0c0e13)
                                     .child(
                                         div()
-                                            .p(px(16.0))
+                                            .p(px(12.0))
                                             .rounded(px(4.0))
                                             .bg(theme.canvas)
                                             .flex()
@@ -509,7 +489,7 @@ impl Render for LspView {
                                             .bg(theme.surface_panel)
                                             .flex()
                                             .flex_col()
-                                            .gap(px(12.0))
+                                            .gap(px(8.0))
                                             .overflow_hidden()
                                             .child(
                                                 div()
@@ -542,7 +522,7 @@ impl Render for LspView {
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    .p(px(16.0))
+                                                    .p(px(12.0))
                                                     .rounded(px(4.0))
                                                     .bg(theme.canvas)
                                                     .font_family(theme.mono_font.clone())
@@ -585,7 +565,7 @@ impl Render for LspView {
                                             .bg(theme.surface_panel)
                                             .flex()
                                             .flex_col()
-                                            .gap(px(12.0))
+                                            .gap(px(8.0))
                                             .overflow_hidden()
                                             .child(
                                                 div()
@@ -616,7 +596,7 @@ impl Render for LspView {
                                             .child(
                                                 div()
                                                     .flex_1()
-                                                    .p(px(16.0))
+                                                    .p(px(12.0))
                                                     .rounded(px(4.0))
                                                     .bg(theme.canvas)
                                                     .font_family(theme.mono_font.clone())

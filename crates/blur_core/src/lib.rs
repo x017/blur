@@ -16,5 +16,5 @@ pub use keymap::{display_keys, default_bindings, load_user_keymap, KeyBindingSpe
 pub use services::{ServiceRegistry, ServiceStatus};
 pub use settings::{
     deep_merge_toml, toml_to_json, ConfigStore, EditorSettings, ExtensionSettings, FileSettings,
-    LspServerEntry, LspSettings, Settings, TerminalSettings, UiDensity, UiSettings,
+    GitSettings, LspServerEntry, LspSettings, Settings, TerminalSettings, UiDensity, UiSettings,
 };

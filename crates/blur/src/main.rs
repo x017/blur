@@ -6,7 +6,6 @@
 //! utilities, native Markdown/data viewers, and sandboxed Lua extensions.
 
 mod app;
-mod assets;
 mod views;
 
 use std::path::PathBuf;
@@ -38,7 +37,6 @@ fn main() {
     let theme_registry = ThemeRegistry::load(Some(&paths::themes_dir()));
     let mut active_theme = theme_registry.resolve(&config.settings().ui.theme);
     active_theme.ui_scale = config.settings().ui.ui_scale.clamp(0.75, 1.75);
-    active_theme.density = config.settings().ui.density.scale_factor();
 
     // Lightweight Tokio runtime for LSP / DAP stdio pipes
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
@@ -49,7 +47,7 @@ fn main() {
         .expect("failed to build Tokio runtime");
     let tokio_handle = tokio_rt.handle().clone();
 
-    Application::new().with_assets(assets::BlurAssets).run(move |cx: &mut App| {
+    Application::new().run(move |cx: &mut App| {
         cx.set_global(theme_registry);
         Theme::set_global(active_theme, cx);
 

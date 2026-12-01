@@ -8,7 +8,7 @@ pub mod components;
 pub mod text_input;
 
 pub use components::{
-    badge, button, divider_h, divider_v, icon, kbd, list_row, notification_toast, section_label,
+    badge, button, divider_h, divider_v, kbd, list_row, notification_toast, section_label,
     status_item, toggle_switch, BadgeTone, ButtonVariant, NotificationItem, NotificationLevel,
 };
 pub use text_input::{TextInput, TextInputEvent};

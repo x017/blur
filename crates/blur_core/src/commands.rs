@@ -60,14 +60,12 @@ impl CommandRegistry {
             ("workspace.toggle_panel", "Toggle Bottom Panel", "Workspace"),
             ("workspace.toggle_terminal", "Toggle Terminal", "Workspace"),
             ("workspace.new_terminal", "New Terminal", "Workspace"),
-            ("workspace.open_file", "Open File…", "Workspace"),
-            ("workspace.open_folder", "Open Folder…", "Workspace"),
-            ("workspace.open_workspace", "Open Workspace…", "Workspace"),
-            ("workspace.new_workspace", "New Workspace…", "Workspace"),
+            ("workspace.open_folder", "Open Folder", "Workspace"),
             ("workspace.open_settings", "Open Settings", "Workspace"),
             ("workspace.theme_selector", "Select Theme", "Workspace"),
             ("workspace.zen_mode", "Toggle Zen Mode", "Workspace"),
             ("workspace.view_editor", "Show Editor View", "Workspace"),
+            ("workspace.view_git", "Show Git View", "Workspace"),
             ("workspace.view_lsp", "Show LSP View", "Workspace"),
             ("workspace.view_utilities", "Show Utilities View", "Workspace"),
             ("workspace.view_settings", "Show Settings View", "Workspace"),
@@ -114,14 +112,18 @@ impl CommandRegistry {
             ("editor.indent", "Indent Line", "Editor"),
             ("editor.outdent", "Outdent Line", "Editor"),
             ("editor.markdown_preview", "Toggle Markdown Preview", "Editor"),
-            ("editor.increase_font_size", "Increase Editor Font Size", "Editor"),
-            ("editor.decrease_font_size", "Decrease Editor Font Size", "Editor"),
-            ("editor.reset_font_size", "Reset Editor Font Size", "Editor"),
+            // Git
+            ("git.stage_hunk", "Stage Hunk", "Git"),
+            ("git.commit", "Commit Changes", "Git"),
+            ("git.fetch", "Fetch", "Git"),
+            ("git.pull", "Pull", "Git"),
+            ("git.push", "Push", "Git"),
+            ("git.graph", "Show Git Graph", "Git"),
+            ("git.stash", "Stash Changes", "Git"),
+            ("git.blame", "Toggle Git Blame", "Git"),
             // Tasks
             ("task.run", "Run Task", "Tasks"),
             ("task.run_test", "Run Test", "Tasks"),
-            // Python / Django
-            ("python.install_django_stubs", "Install django-stubs (Django types)", "Python"),
         ];
 
         for &(id, title, category) in builtins {

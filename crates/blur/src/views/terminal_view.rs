@@ -6,9 +6,9 @@ use std::time::Duration;
 use blur_terminal::{encode_key, TermColor, Terminal, TerminalOptions};
 use blur_theme::Theme;
 use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
-    FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta,
-    ScrollWheelEvent, Window,
+    div, prelude::*, px, rgb, ClipboardItem, Context, FocusHandle, Focusable, FontStyle,
+    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta, ScrollWheelEvent,
+    Window,
 };
 
 /// A native GPUI terminal emulator view.
@@ -17,12 +17,6 @@ pub struct TerminalView {
     terminal: Option<Terminal>,
     cwd: PathBuf,
     error: Option<String>,
-    /// Typeface override pushed from Settings (None = theme mono font).
-    font_family: Option<String>,
-    /// Cell size in points pushed from Settings (12.0 until first push).
-    font_size: f32,
-    /// Shell profile used the next time a PTY is spawned.
-    profile: TerminalProfile,
 }
 
 impl Focusable for TerminalView {
@@ -31,57 +25,20 @@ impl Focusable for TerminalView {
     }
 }
 
-/// Shell configuration used for newly spawned PTYs (`terminal.shell` / `args` / `env`).
-#[derive(Clone, Default)]
-pub struct TerminalProfile {
-    pub shell: Option<String>,
-    pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
-}
-
-/// Events emitted by [`TerminalView`].
-#[derive(Debug, Clone)]
-pub enum TerminalEvent {
-    /// A primary-modifier keystroke the terminal did not handle, forwarded to
-    /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
-    /// terminal holds focus.
-    GlobalShortcut {
-        key: String,
-        shift: bool,
-        alt: bool,
-        ctrl: bool,
-    },
-}
-
-impl EventEmitter<TerminalEvent> for TerminalView {}
-
 impl TerminalView {
-    pub fn new(cwd: PathBuf, profile: TerminalProfile, cx: &mut Context<Self>) -> Self {
+    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             focus_handle: cx.focus_handle(),
             terminal: None,
             cwd,
             error: None,
-            font_family: None,
-            font_size: 12.0,
-            profile,
         };
         this.spawn_shell(cx);
         this
     }
 
-    /// Typeface + cell size pushed by the app shell on settings changes.
-    pub fn set_font(&mut self, family: String, size: f32, cx: &mut Context<Self>) {
-        self.font_family = Some(family);
-        self.font_size = size.max(6.0);
-        cx.notify();
-    }
-
     pub fn spawn_shell(&mut self, cx: &mut Context<Self>) {
         let opts = TerminalOptions {
-            shell: self.profile.shell.clone(),
-            args: self.profile.args.clone(),
-            env: self.profile.env.clone(),
             cwd: Some(self.cwd.clone()),
             cols: 120,
             rows: 16,
@@ -91,9 +48,7 @@ impl TerminalView {
             Ok(term) => {
                 self.terminal = Some(term);
                 self.error = None;
-                // Poll terminal snapshot at ~30fps while alive. When the shell
-                // exits, drop the dead terminal so the view shows "Terminal
-                // closed." instead of a frozen, cursorless buffer.
+                // Poll terminal snapshot at ~30fps while alive
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
@@ -102,14 +57,7 @@ impl TerminalView {
                         let keep_going = this
                             .update(cx, |view, cx| {
                                 cx.notify();
-                                match view.terminal.as_ref() {
-                                    Some(t) if t.is_alive() => true,
-                                    Some(_) => {
-                                        view.terminal = None;
-                                        false
-                                    }
-                                    None => false,
-                                }
+                                view.terminal.as_ref().map(|t| t.is_alive()).unwrap_or(false)
                             })
                             .unwrap_or(false);
                         if !keep_going {
@@ -148,19 +96,6 @@ impl TerminalView {
                 term.paste(&text);
                 cx.notify();
             }
-            return;
-        }
-
-        // Forward shell global shortcuts (palette, finder, scale, quit) to the
-        // shell instead of writing them to the PTY.
-        let primary_mod = ks.modifiers.control || ks.modifiers.platform;
-        if primary_mod && is_shell_global_key(&ks.key) {
-            cx.emit(TerminalEvent::GlobalShortcut {
-                key: ks.key.clone(),
-                shift: ks.modifiers.shift,
-                alt: ks.modifiers.alt,
-                ctrl: true,
-            });
             return;
         }
 
@@ -234,15 +169,6 @@ impl TerminalView {
     }
 }
 
-/// Keys the app shell handles globally with a primary modifier. The terminal
-/// forwards these to the shell instead of sending them to the PTY.
-fn is_shell_global_key(key: &str) -> bool {
-    matches!(
-        key,
-        "k" | "n" | "o" | "p" | "f" | "b" | "`" | "," | "q" | "=" | "+" | "-" | "0"
-    )
-}
-
 fn resolve_term_color(color: TermColor, theme: &Theme, is_bg: bool) -> Hsla {
     match color {
         TermColor::Default => {
@@ -292,7 +218,6 @@ impl Render for TerminalView {
                 .into_any_element()
         } else if let Some(term) = &self.terminal {
             let snap = term.snapshot();
-            let cell = self.font_size;
             let mut rows = Vec::with_capacity(snap.lines.len());
 
             for (row_idx, row) in snap.lines.iter().enumerate() {
@@ -367,10 +292,10 @@ impl Render for TerminalView {
                 rows.push(
                     div()
                         .w_full()
-                        .h(px(cell * 1.35))
+                        .h(px(16.0))
                         .flex()
                         .items_center()
-                        .text_size(px(cell))
+                        .text_size(px(12.0))
                         .children(runs),
                 );
             }
@@ -400,12 +325,7 @@ impl Render for TerminalView {
             .id("terminal-surface")
             .size_full()
             .bg(theme.term_bg)
-            .font_family(
-                self.font_family
-                    .clone()
-                    .filter(|f| !f.trim().is_empty())
-                    .unwrap_or_else(|| theme.mono_font.clone()),
-            )
+            .font_family(theme.mono_font.clone())
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))

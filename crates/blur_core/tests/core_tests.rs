@@ -198,6 +198,7 @@ fn command_registry_defaults_and_fuzzy_search() {
         "workspace.theme_selector",
         "workspace.zen_mode",
         "workspace.view_editor",
+        "workspace.view_git",
         "workspace.view_lsp",
         "workspace.view_utilities",
         "workspace.view_settings",
@@ -243,9 +244,16 @@ fn command_registry_defaults_and_fuzzy_search() {
         "editor.indent",
         "editor.outdent",
         "editor.markdown_preview",
+        "git.stage_hunk",
+        "git.commit",
+        "git.fetch",
+        "git.pull",
+        "git.push",
+        "git.graph",
+        "git.stash",
+        "git.blame",
         "task.run",
         "task.run_test",
-        "python.install_django_stubs",
     ];
     for id in required {
         assert!(reg.get(id).is_some(), "missing canonical command: {id}");
