@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use blur_theme::Theme;
-use blur_ui::{TextInput, TextInputEvent};
+use blur_ui::{icon, TextInput, TextInputEvent};
 use blur_workspace::{search, FileIndex, FuzzyMatch, SearchQuery, SearchResults};
 use gpui::{
     div, prelude::*, px, Context, Entity, EventEmitter, FontWeight, MouseButton, ScrollDelta,
@@ -607,6 +607,7 @@ impl Render for FileFinderView {
                     // Scrollable results list.
                     .child(
                         div()
+                            .id("ff-results-scroll")
                             .flex_1()
                             .min_h_0()
                             .p(theme.scaled(8.0))
