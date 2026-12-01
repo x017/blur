@@ -1,14 +1,20 @@
 //! Root GPUI application shell (`AppShell`) for Blur.
 //!
-//! Coordinates the native GPUI workspace layout:
-//! - Top chrome bar (workspace branding, active file breadcrumb, mode tabs,
-//!   Command Palette trigger, quick Theme Switcher)
-//! - Collapsible left file explorer sidebar (with Git badges & buffer telemetry)
-//! - Center workspace switching between Editor (+ split group + native preview),
-//!   File Finder, Version Control, Protocols & LSP, Utilities, and Settings
-//! - Collapsible bottom integrated native GPU Terminal panel
-//! - 24px bottom Status Bar (mode, git branch, diagnostics, language, cursor)
-//! - Floating Command Palette & Theme Switcher overlays + toast notifications
+//! Mac-native layout (design skill: macOS App Design) — translated to GPUI:
+//! - Unified toolbar / title bar (Mac §3): sidebar toggle + workspace title
+//!   (+ active-file breadcrumb) on the left; Command Palette (⌘K), Theme, and
+//!   Settings (⌘,) as primary actions on the right. Hover on every control.
+//! - Docked left file-explorer sidebar (Mac §2): 220pt, "FILES" section header,
+//!   type-to-select filter, disclosure tree with hover + right-click context
+//!   menus (Open / New File / Copy Path / Delete), translucent material bg.
+//! - Center workspace switching between Editor (+ split preview), File Finder,
+//!   Protocols & LSP, Utilities, Theme Studio, and Settings.
+//! - Bottom status bar (Mac §10): mode · language · cursor · diagnostics · count.
+//! - Collapsible integrated native GPU Terminal panel (slides up above status).
+//! - Floating Command Palette (⌘K) & Theme Switcher overlays + toasts.
+//!
+//! Keyboard-first (Mac §5): ⌘K palette, ⌘, settings, ⌘B sidebar, ⌘P file
+//! picker, ⌘Shift+F find-in-files, ⌘1/3/4/5 view switching, ⌘` terminal.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,8 +36,8 @@ use blur_ui::{
 };
 use blur_workspace::{list_dir, ListOptions};
 use gpui::{
-    div, prelude::*, px, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    MouseButton, ScrollDelta, ScrollHandle, ScrollWheelEvent, Window,
+    div, prelude::*, px, ClipboardItem, Context, ContextMenuEvent, Entity, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, MouseButton, ScrollDelta, ScrollHandle, ScrollWheelEvent, Window,
 };
 
 use crate::views::file_finder::{FileFinderEvent, FileFinderView, FinderMode};
@@ -71,6 +77,16 @@ struct TreeNode {
     path: PathBuf,
     is_dir: bool,
     depth: usize,
+}
+
+/// Right-click context menu state for sidebar file-tree rows (Mac §8).
+/// Position is captured in window coordinates so the popover can be placed
+/// at the cursor via an absolutely-positioned overlay.
+struct CtxMenu {
+    pos_x: f32,
+    pos_y: f32,
+    path: PathBuf,
+    is_dir: bool,
 }
 
 pub struct AppShell {
@@ -137,6 +153,8 @@ pub struct AppShell {
     /// Set when a tab switch should move keyboard focus into the active
     /// editor; applied at the top of `render` (key handlers may lack a Window).
     pending_editor_focus: bool,
+    /// Right-click context menu for a sidebar file-tree row (window coords).
+    ctx_menu: Option<CtxMenu>,
 }
 
 impl Focusable for AppShell {
@@ -443,6 +461,7 @@ impl AppShell {
             pending_terminal_focus: false,
             pending_finder_focus: false,
             pending_editor_focus: false,
+            ctx_menu: None,
         };
 
         shell.rebuild_tree();
@@ -1531,6 +1550,33 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         .detach();
     }
 
+    /// Delete a file or directory from the tree (context-menu action, Mac §8).
+    /// Removes from disk, rebuilds the tree, and reports via toast.
+    fn delete_path(&mut self, path: PathBuf, is_dir: bool, cx: &mut Context<Self>) {
+        let result = if is_dir {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        match result {
+            Ok(()) => {
+                self.rebuild_tree();
+                self.push_notification(
+                    format!("Deleted {}", path.display()),
+                    NotificationLevel::Success,
+                    cx,
+                );
+            }
+            Err(err) => {
+                self.push_notification(
+                    format!("Delete failed: {err}"),
+                    NotificationLevel::Error,
+                    cx,
+                );
+            }
+        }
+    }
+
     fn execute_palette_selection(&mut self, cx: &mut Context<Self>) {
         let query = self.palette_input.read(cx).value().to_string();
         match self.overlay {
@@ -1996,6 +2042,13 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         let primary = ks.modifiers.control || ks.modifiers.platform;
         let shift = ks.modifiers.shift;
 
+        // Escape closes a right-click context menu before anything else.
+        if ks.key == "escape" && self.ctx_menu.is_some() {
+            self.ctx_menu = None;
+            cx.notify();
+            return;
+        }
+
         if ks.key == "escape" && self.overlay != OverlayMode::None {
             self.overlay = OverlayMode::None;
             // The palette input held focus; hand it back to the shell so the
@@ -2338,6 +2391,22 @@ impl Render for AppShell {
             .as_ref()
             .and_then(|e| e.read(cx).path().map(Path::to_path_buf));
 
+        // ── Derived chrome data (toolbar breadcrumb + status bar) ─────────
+        // Mac §12 typography scale + §14 density: 13pt rows, 11pt secondary.
+        let breadcrumb = active_ed
+            .as_ref()
+            .and_then(|ed| ed.read(cx).path())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("no file")
+            .to_string();
+        let (diag_errors, diag_warnings) = active_ed
+            .as_ref()
+            .map(|ed| ed.read(cx).diagnostic_counts())
+            .unwrap_or((0, 0));
+        let file_count = self.tree_nodes.iter().filter(|n| !n.is_dir).count();
+        let cursor_pos_text = format!("Ln {}, Col {}", self.cursor_line + 1, self.cursor_col + 1);
+
         // Sidebar filter: keep matches plus their ancestors, and any children
         // of a matched directory so context survives narrowing.
         let filter_q = self.tree_query.trim().to_lowercase();
@@ -2375,6 +2444,9 @@ impl Render for AppShell {
                 let is_expanded = self.expanded_dirs.contains(&node.path);
                 let path = node.path.clone();
                 let is_dir = node.is_dir;
+                // Separate clone for the right-click menu — `path` is moved
+                // into the row's click handler below.
+                let ctx_path = path.clone();
                 let indent = node.depth as f32 * 14.0;
                 let icon_el = if is_dir {
                     render_folder_icon(is_expanded, &theme)
@@ -2450,6 +2522,17 @@ impl Render for AppShell {
                     .when(is_active, |d| {
                         d.child(badge("mod", BadgeTone::Success, &theme))
                     })
+                    // Right-click context menu (Mac §8): Open / New File (dirs) /
+                    // Copy Path / Delete. Position captured in window coords.
+                    .on_context_menu(cx.listener(move |this, event: &ContextMenuEvent, _, cx| {
+                        this.ctx_menu = Some(CtxMenu {
+                            pos_x: f32::from(event.page_position.x),
+                            pos_y: f32::from(event.page_position.y),
+                            path: ctx_path.clone(),
+                            is_dir,
+                        });
+                        cx.notify();
+                    }))
             })
             .collect();
         if tree_rows.is_empty() && !filter_q.is_empty() {
@@ -2951,14 +3034,33 @@ impl Render for AppShell {
             if self.sidebar_visible && self.mode == WorkspaceMode::Editor {
                 Some(
                     div()
-                        .w(px(260.0))
+                        // Mac §2 sidebar: 220pt (200–240 sweet spot).
+                        .w(px(220.0))
                         .h_full()
-                        .bg(theme.surface_panel)
+                        // Mac §13 material: translucent sidebar surface.
+                        .bg(Theme::with_alpha(theme.surface_panel, 0.86))
                         .border_r_1()
                         .border_color(theme.border)
                         .flex()
                         .flex_col()
                         .overflow_hidden()
+                        // Section header in small caps (Mac §2 sidebar typography).
+                        .child(
+                            div()
+                                .px(theme.scaled(14.0))
+                                .pt(theme.scaled(12.0))
+                                .pb(theme.scaled(6.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(section_label("FILES", &theme))
+                                .child(
+                                    div()
+                                        .text_size(theme.scaled(10.5))
+                                        .text_color(theme.text_muted)
+                                        .child(format!("{} files", file_count)),
+                                ),
+                        )
                         .child(
                             div()
                                 .p(theme.scaled(14.0))
@@ -3065,19 +3167,20 @@ impl Render for AppShell {
                                         .children(tree_rows),
                                 ),
                         )
-                        // Minimal footer: file count only (useful, not decorative).
+                        // Footer: sidebar toggle hint (Mac §5 — shortcut hints are UI).
                         .child(
                             div()
                                 .px(theme.scaled(12.0))
                                 .py(theme.scaled(9.0))
                                 .border_t_1()
                                 .border_color(theme.border)
-                                .text_size(theme.scaled(11.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(theme.scaled(10.5))
                                 .text_color(theme.text_muted)
-                                .child(format!(
-                                    "{} files",
-                                    self.tree_nodes.iter().filter(|n| !n.is_dir).count()
-                                )),
+                                .child("Sidebar")
+                                .child(kbd("⌘B", &theme)),
                         )
                         .into_any_element(),
                 )
@@ -3085,25 +3188,211 @@ impl Render for AppShell {
                 None
             };
 
-        // Canvas: sidebar + editor in a flex row when the navigator is open,
-        // otherwise the active view fills the window on its own.
-        let canvas_content: gpui::AnyElement = match sidebar_panel {
-            Some(sb) => div()
-                .flex()
-                .h_full()
-                .w_full()
-                .overflow_hidden()
-                .child(sb)
-                .child(center_view)
-                .into_any_element(),
-            None => center_view,
-        };
+        // ── Unified toolbar / title bar (Mac §3) ────────────────────────────
+        // Left: sidebar toggle + workspace title (+ active-file breadcrumb).
+        // Right (primaryAction): Command Palette (⌘K), Theme, Settings (⌘,).
+        // Hover states on every control (Mac §7); material translucency (§13).
+        let toolbar_el = div()
+            .id("toolbar")
+            .w_full()
+            .h(theme.scaled(40.0))
+            .bg(Theme::with_alpha(theme.surface_panel, 0.72))
+            .border_b_1()
+            .border_color(theme.border)
+            .flex()
+            .items_center()
+            .px(theme.scaled(10.0))
+            .gap(theme.scaled(8.0))
+            .child(
+                toolbar_icon_btn(
+                    "toolbar-toggle-sidebar",
+                    "panel-left",
+                    if self.sidebar_visible {
+                        theme.accent
+                    } else {
+                        theme.text_secondary
+                    },
+                    &theme,
+                )
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    this.set_sidebar_visible(!this.sidebar_visible, cx);
+                })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.scaled(7.0))
+                    .min_w(px(0.0))
+                    .child(icon("folder", 13.0, theme.text_muted).flex_shrink_0())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .text_size(theme.scaled(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text)
+                                    .child(workspace_name.clone()),
+                            )
+                            .when(ui_cfg.top_bar_breadcrumb, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(theme.scaled(10.5))
+                                        .text_color(theme.text_muted)
+                                        .child(breadcrumb),
+                                )
+                            }),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme.scaled(4.0))
+                    .child(
+                        toolbar_icon_btn("toolbar-palette", "command", theme.accent, &theme)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                this.open_overlay_deferred(OverlayMode::CommandPalette, cx);
+                            })),
+                    )
+                    .child(
+                        toolbar_icon_btn("toolbar-theme", "palette", theme.accent_secondary, &theme)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                this.open_overlay_deferred(OverlayMode::ThemeSwitcher, cx);
+                            })),
+                    )
+                    .child(
+                        toolbar_icon_btn("toolbar-settings", "settings", theme.text_secondary, &theme)
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                                this.mode = WorkspaceMode::Settings;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element();
+
+        // ── Status bar (Mac §10 / IDE convention) ────────────────────────────
+        // Left: mode · language · cursor. Right: diagnostics · file count.
+        let status_bar_el = div()
+            .id("status-bar")
+            .w_full()
+            .h(theme.scaled(22.0))
+            .bg(Theme::with_alpha(theme.surface_panel, 0.85))
+            .border_t_1()
+            .border_color(theme.border)
+            .flex()
+            .items_center()
+            .px(theme.scaled(12.0))
+            .gap(theme.scaled(14.0))
+            .text_size(theme.scaled(11.0))
+            .child(status_item(active_mode_label.clone(), theme.text_secondary))
+            .child(status_item(active_lang.clone(), theme.text_muted))
+            .child(status_item(cursor_pos_text.clone(), theme.text_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(theme.scaled(14.0))
+                    .child(
+                        if diag_errors > 0 {
+                            status_item(format!("✕ {} errors", diag_errors), theme.error)
+                        } else if diag_warnings > 0 {
+                            status_item(format!("⚠ {} warnings", diag_warnings), theme.warning)
+                        } else {
+                            status_item("✓ no problems", theme.success)
+                        },
+                    )
+                    .child(status_item(format!("{} files", file_count), theme.text_muted)),
+            )
+            .into_any_element();
+
+        // ── Right-click context menu popover (Mac §8) for sidebar file rows ──
+        // Built here (not inside the when_some closure) so cx.listener binds to
+        // the shell entity without borrow conflicts. A full-window transparent
+        // scrim closes the menu on outside click; the popover stops propagation.
+        let ctx_menu_el: Option<gpui::AnyElement> = self.ctx_menu.as_ref().map(|menu| {
+            let path = menu.path.clone();
+            let is_dir = menu.is_dir;
+            let p_open = path.clone();
+            let p_copy = path.clone();
+            let p_del = path.clone();
+            div()
+                .id("ctx-menu-scrim")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    this.ctx_menu = None;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("ctx-menu-popover")
+                        .absolute()
+                        .left(px(menu.pos_x))
+                        .top(px(menu.pos_y))
+                        .w(theme.scaled(180.0))
+                        .bg(theme.surface_elevated)
+                        .border_1()
+                        .border_color(theme.border_strong)
+                        .rounded(px(6.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation()
+                        })
+                        .child(
+                            ctx_menu_item("ctx-open", "Open", false, &theme)
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                    this.ctx_menu = None;
+                                    this.open_path(p_open.clone(), None, cx);
+                                    this.mode = WorkspaceMode::Editor;
+                                    cx.notify();
+                                })),
+                        )
+                        .when(is_dir, |d| {
+                            d.child(
+                                ctx_menu_item("ctx-new-file", "New File", false, &theme)
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                                        this.ctx_menu = None;
+                                        this.open_overlay(OverlayMode::NewFile, window, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            ctx_menu_item("ctx-copy-path", "Copy Path", false, &theme)
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                    this.ctx_menu = None;
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        p_copy.display().to_string(),
+                                    ));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            ctx_menu_item("ctx-delete", "Delete", true, &theme)
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                                    this.ctx_menu = None;
+                                    this.delete_path(p_del.clone(), is_dir, cx);
+                                })),
+                        ),
+                )
+                .into_any_element()
+        });
 
         div()
             .relative()
             .size_full()
             .bg(theme.canvas)
             .text_color(theme.text)
+            .flex()
+            .flex_col()
             // Interface typeface + size from Settings → Typography (ui.ui_font_*).
             .when(!ui_cfg.ui_font_family.trim().is_empty(), |d| {
                 d.font_family(ui_cfg.ui_font_family.trim().to_string())
@@ -3112,16 +3401,31 @@ impl Render for AppShell {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .overflow_hidden()
-            // ── Canvas: sidebar + active view, or full-bleed when no sidebar. ──
+            // ── Unified toolbar (Mac §3) ──
+            .child(toolbar_el)
+            // ── Main area: sidebar + active view (Mac §2 sidebar pattern) ──
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .child(canvas_content),
+                match sidebar_panel {
+                    Some(sb) => div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(sb)
+                        .child(center_view)
+                        .into_any_element(),
+                    None => div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_hidden()
+                        .child(center_view)
+                        .into_any_element(),
+                },
             )
+            // ── Status bar (Mac §10) ──
+            .child(status_bar_el)
             // ── File picker overlay: floats over the live editor (not a dark
             // canvas), so the editor stays visible behind the picker. ──
             .when(self.mode == WorkspaceMode::FileFinder, |d| {
@@ -3140,7 +3444,8 @@ impl Render for AppShell {
                     .absolute()
                     .left(px(12.0))
                     .right(px(12.0))
-                    .bottom(px(12.0))
+                    // Sit above the 22pt status bar so both stay visible.
+                    .bottom(theme.scaled(34.0))
                     .h(theme.scaled(230.0))
                         .bg(theme.surface_panel)
                         .border_1()
@@ -3205,6 +3510,8 @@ impl Render for AppShell {
                         .child(el),
                 )
             })
+            // Right-click context menu popover (Mac §8) for sidebar file rows.
+            .when_some(ctx_menu_el, |d, el| d.child(el))
             // Toast Notification Stack
             .when(!self.notifications.is_empty(), |d| {
                 d.child(
@@ -3295,6 +3602,54 @@ fn render_file_icon(name: &str, active: bool, theme: &Theme) -> gpui::Svg {
         _ => "file",
     };
     icon(glyph, 12.0, color)
+}
+
+/// A compact square icon button for the unified toolbar (Mac §3).
+/// Hover state is information (Mac §7) — every toolbar control responds.
+fn toolbar_icon_btn(
+    id: impl Into<gpui::ElementId>,
+    icon_name: &str,
+    color: gpui::Hsla,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .w(theme.scaled(30.0))
+        .h(theme.scaled(30.0))
+        .rounded(px(7.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(theme.surface_hover))
+        .cursor_pointer()
+        .child(icon(icon_name, 15.0, color))
+}
+
+/// A single row in a right-click context menu (Mac §8).
+/// Destructive items render in the error tone and sit last.
+/// Returns a styled stateful row; the caller attaches the click handler.
+fn ctx_menu_item(
+    id: impl Into<gpui::ElementId>,
+    label: &str,
+    destructive: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let fg = if destructive {
+        theme.error
+    } else {
+        theme.text
+    };
+    div()
+        .id(id)
+        .h(theme.scaled(30.0))
+        .px(theme.scaled(12.0))
+        .flex()
+        .items_center()
+        .text_size(theme.scaled(12.5))
+        .text_color(fg)
+        .hover(|s| s.bg(theme.surface_hover))
+        .cursor_pointer()
+        .child(label.to_string())
 }
 
 fn render_modal_shell(
