@@ -2121,6 +2121,25 @@ impl AppShell {
                 self.mode = WorkspaceMode::Settings;
                 cx.notify();
             }
+            // View switching (the dock used to provide these; keep them on
+            // the keyboard now that the dock is gone):
+            //   Ctrl+1 Editor · Ctrl+3 LSP · Ctrl+4 Utilities · Ctrl+5 Settings
+            "1" => {
+                self.mode = WorkspaceMode::Editor;
+                cx.notify();
+            }
+            "3" => {
+                self.mode = WorkspaceMode::ProtocolsLsp;
+                cx.notify();
+            }
+            "4" => {
+                self.mode = WorkspaceMode::Utilities;
+                cx.notify();
+            }
+            "5" => {
+                self.mode = WorkspaceMode::Settings;
+                cx.notify();
+            }
             "q" => {
                 cx.quit();
             }
@@ -2925,75 +2944,6 @@ impl Render for AppShell {
             }
         };
 
-        // Bottom dock activity icons: one per top-level view. The Files icon
-        // toggles the navigator slide-over; the others switch the canvas view.
-        let dock_icons: Vec<gpui::AnyElement> = [
-            ("folder", "files", WorkspaceMode::Editor, true),
-            ("search", "find", WorkspaceMode::FileFinder, false),
-            ("plug", "lsp", WorkspaceMode::ProtocolsLsp, false),
-            ("wrench", "utilities", WorkspaceMode::Utilities, false),
-            ("palette", "theme", WorkspaceMode::Theme, false),
-            ("settings", "settings", WorkspaceMode::Settings, false),
-        ]
-        .into_iter()
-        .map(|(icon_name, label, mode, is_files)| {
-            let active = if is_files {
-                self.sidebar_visible && self.mode == WorkspaceMode::Editor
-            } else {
-                self.mode == mode
-            };
-            let toggle_mode = mode;
-            div()
-                .id(label)
-                .w(theme.scaled(36.0))
-                .h(theme.scaled(36.0))
-                .rounded(px(theme.scaled(9.0).into()))
-                .bg(if active {
-                    Theme::with_alpha(theme.accent, 0.14)
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if active {
-                    theme.accent
-                } else {
-                    gpui::transparent_black()
-                })
-                .hover(|s| s.bg(theme.surface_hover))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        if is_files {
-                            if this.mode == WorkspaceMode::Editor {
-                                this.set_sidebar_visible(!this.sidebar_visible, cx);
-                            } else {
-                                this.mode = WorkspaceMode::Editor;
-                                this.set_sidebar_visible(true, cx);
-                            }
-                        } else {
-                            this.mode = toggle_mode;
-                            if toggle_mode == WorkspaceMode::FileFinder {
-                                this.file_finder
-                                    .update(cx, |ff, cx| ff.set_mode_no_focus(FinderMode::Files, cx));
-                                this.pending_finder_focus = true;
-                            }
-                            cx.notify();
-                        }
-                    }),
-                )
-                .child(icon(
-                    icon_name,
-                    17.0,
-                    if active { theme.accent } else { theme.text_muted },
-                ))
-                .into_any_element()
-        })
-        .collect();
-
-        // Reserve space at the bottom so the floating terminal clears the dock.
-        let dock_reserve = theme.scaled(76.0);
-
         // ── Normal docked sidebar (left file explorer) ─────────────────────
         // A real column in the flex row — not a floating slide-over, no
         // translucent backdrop. It sits beside the editor like a classic IDE.
@@ -3175,11 +3125,11 @@ impl Render for AppShell {
             .when(self.terminal_visible, |d| {
                 d.child(
                     div()
-                        .absolute()
-                        .left(px(12.0))
-                        .right(px(12.0))
-                        .bottom(dock_reserve)
-                        .h(theme.scaled(230.0))
+                    .absolute()
+                    .left(px(12.0))
+                    .right(px(12.0))
+                    .bottom(px(12.0))
+                    .h(theme.scaled(230.0))
                         .bg(theme.surface_panel)
                         .border_1()
                         .border_color(theme.border_strong)
@@ -3218,107 +3168,6 @@ impl Render for AppShell {
                         }),
                 )
             })
-            // ── Floating bottom dock: workspace · activity · status · palette ──
-            .child(
-                div()
-                    .absolute()
-                    .left(px(12.0))
-                    .right(px(12.0))
-                    .bottom(px(12.0))
-                    .h(theme.scaled(52.0))
-                    .px(theme.scaled(10.0))
-                    .py(theme.scaled(6.0))
-                    .bg(theme.surface_panel)
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(px(14.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(theme.scaled(7.0))
-                            .text_size(theme.scaled(12.0))
-                            .text_color(theme.text_secondary)
-                            .child(icon("folder", 13.0, theme.text_muted))
-                            .child(workspace_name.clone()),
-                    )
-                    // Activity icons: absolutely centered so they stay dead-center
-                    // of the dock no matter how wide the side sections are.
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(4.0))
-                            .children(dock_icons),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .text_size(theme.scaled(11.0))
-                                    .text_color(theme.text_muted)
-                                    .font_family(theme.mono_font.clone())
-                                    .child(status_item(active_mode_label, theme.text_muted))
-                                    .child(status_item("·", theme.text_muted))
-                                    .child(status_item(active_lang, theme.text_muted))
-                                    .child(status_item("·", theme.text_muted))
-                                    .child(status_item(
-                                        if self.cursor_count > 1 {
-                                            format!(
-                                                "{}:{} ({} cursors)",
-                                                self.cursor_line + 1,
-                                                self.cursor_col + 1,
-                                                self.cursor_count
-                                            )
-                                        } else {
-                                            format!("{}:{}", self.cursor_line + 1, self.cursor_col + 1)
-                                        },
-                                        theme.text_secondary,
-                                    ))
-                                    .child(status_item("·", theme.text_muted))
-                                    .child(status_item(
-                                        format!("spaces: {}", self.config.settings().editor.tab_size),
-                                        theme.text_muted,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .id("dock-palette")
-                                    .px(theme.scaled(9.0))
-                                    .py(theme.scaled(4.0))
-                                    .rounded(px(theme.scaled(6.0).into()))
-                                    .hover(|s| s.bg(theme.surface_hover))
-                                    .cursor_pointer()
-                                    .text_size(theme.scaled(11.5))
-                                    .text_color(theme.text_muted)
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.open_overlay(
-                                                OverlayMode::CommandPalette,
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .child("⌘K"),
-                            ),
-                    ),
-            )
             // Floating Modal Overlay
             .when_some(overlay_el, |d, el| {
                 // Overlays (command palette, theme switcher, dialogs) render in
@@ -3328,8 +3177,8 @@ impl Render for AppShell {
                 // GPUI defaults every div to Position::Relative, so an
                 // `absolute()` child resolves its containing block to its
                 // immediate parent. An in-flow wrapper would sit below the
-                // dock and be clipped by the shell root's overflow,
-                // making the whole overlay invisible.
+                // other floating panels and be clipped by the shell root's
+                // overflow, making the whole overlay invisible.
                 let s = self.config.settings();
                 let font = if s.editor.font_family.trim().is_empty() {
                     theme.mono_font.clone()
@@ -3350,7 +3199,7 @@ impl Render for AppShell {
                     div()
                         .absolute()
                         .right(px(14.0))
-                        .bottom(px(72.0))
+                        .bottom(px(14.0))
                         .flex()
                         .flex_col()
                         .gap(px(6.0))

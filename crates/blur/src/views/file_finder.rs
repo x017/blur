@@ -445,7 +445,7 @@ impl Render for FileFinderView {
         };
         let count = self.result_count();
 
-        // Segmented mode toggle — one click switches the picker's mode.
+        // Segmented mode toggle — small, understated tabs (fzf/telescope style).
         let toggle = |theme: &Theme,
                       cx: &Context<Self>,
                       label: &str,
@@ -453,9 +453,9 @@ impl Render for FileFinderView {
                       mode: FinderMode|
          -> gpui::Div {
             div()
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
+                .px(px(9.0))
+                .py(px(4.0))
+                .rounded(px(5.0))
                 .bg(if active {
                     theme.surface_elevated
                 } else {
@@ -463,7 +463,7 @@ impl Render for FileFinderView {
                 })
                 .border_1()
                 .border_color(if active { theme.accent } else { theme.border })
-                .text_size(px(11.5))
+                .text_size(px(11.0))
                 .text_color(if active {
                     theme.accent
                 } else {
@@ -485,8 +485,8 @@ impl Render for FileFinderView {
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .p(px(24.0))
+            .pt(px(48.0))
+            .pb(px(24.0))
             .overflow_hidden()
             // Click the scrim to dismiss the picker.
             .on_mouse_down(
@@ -498,23 +498,49 @@ impl Render for FileFinderView {
             .child(
                 div()
                     .id("ff-overlay")
-                    .w(px(780.0))
-                    .max_w(px(780.0))
+                    .w(px(860.0))
+                    .max_w(px(860.0))
                     .max_h(theme.scaled(540.0))
                     .bg(theme.surface)
                     .border_1()
                     .border_color(theme.border)
-                    .rounded(theme.scaled(12.0))
+                    .rounded(theme.scaled(10.0))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
                     // Keep clicks inside the card from closing the picker.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    // Header: mode toggle + result count + close.
+                    // Prompt row: '>' + search input, result count on the right.
                     .child(
                         div()
-                            .h(theme.scaled(44.0))
-                            .px(theme.scaled(12.0))
+                            .h(theme.scaled(46.0))
+                            .px(theme.scaled(14.0))
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.accent)
+                                    .child(">"),
+                            )
+                            .child(div().flex_1().child(self.query_input.clone()))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child(format!("{} results", count)),
+                            ),
+                    )
+                    // Mode tabs (left) + keyboard hint (right).
+                    .child(
+                        div()
+                            .px(theme.scaled(14.0))
+                            .py(theme.scaled(7.0))
                             .border_b_1()
                             .border_color(theme.border)
                             .flex()
@@ -551,58 +577,15 @@ impl Render for FileFinderView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(theme.text_muted)
-                                            .child(format!("{} · {} results", mode_label, count)),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("ff-close")
-                                            .px(px(6.0))
-                                            .py(px(3.0))
-                                            .cursor_pointer()
-                                            .text_size(px(14.0))
-                                            .text_color(theme.text_muted)
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|_this, _, _, cx| {
-                                                    cx.emit(FileFinderEvent::Close);
-                                                }),
-                                            )
-                                            .child("×"),
-                                    ),
-                            ),
-                    )
-                    // Search input.
-                    .child(
-                        div()
-                            .w_full()
-                            .p(theme.scaled(12.0))
-                            .pb(theme.scaled(6.0))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .h(theme.scaled(38.0))
-                                    .px(px(12.0))
-                                    .rounded(px(8.0))
-                                    .bg(theme.surface_panel)
-                                    .border_1()
-                                    .border_color(theme.border)
-                                    .flex()
-                                    .items_center()
                                     .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.accent)
-                                            .child(">"),
-                                    )
-                                    .child(div().flex_1().child(self.query_input.clone())),
-                            )
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child("↑↓ navigate")
+                                    .child("·")
+                                    .child("Enter open")
+                                    .child("·")
+                                    .child("Esc close"),
+                            ),
                     )
                     // Scrollable results list.
                     .child(
@@ -610,7 +593,7 @@ impl Render for FileFinderView {
                             .id("ff-results-scroll")
                             .flex_1()
                             .min_h_0()
-                            .p(theme.scaled(8.0))
+                            .p(theme.scaled(6.0))
                             .overflow_hidden()
                             .track_scroll(&self.results_handle)
                             .on_scroll_wheel(cx.listener(
@@ -640,45 +623,15 @@ impl Render for FileFinderView {
                                         .justify_center()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_muted)
-                                        .child("No matches"),
+                                        .child(match self.mode {
+                                            FinderMode::Files => "No matching files",
+                                            FinderMode::ProjectSearch => "No matches in files",
+                                            FinderMode::Recent => "No recent buffers",
+                                        }),
                                 )
                             })
                             .children(rows),
                     )
-                    // Footer: keyboard hints + mode description.
-                    .child(
-                        div()
-                            .px(theme.scaled(12.0))
-                            .py(theme.scaled(9.0))
-                            .border_t_1()
-                            .border_color(theme.border)
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .text_size(px(10.5))
-                                    .text_color(theme.text_muted)
-                                    .child("↑↓ navigate")
-                                    .child("·")
-                                    .child("Enter open")
-                                    .child("·")
-                                    .child("Esc close"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(theme.text_muted)
-                                    .child(match self.mode {
-                                        FinderMode::Files => "fuzzy filename match",
-                                        FinderMode::ProjectSearch => "content · regex supported",
-                                        FinderMode::Recent => "most recently used",
-                                    }),
-                            ),
-                    ),
             )
     }
 }
