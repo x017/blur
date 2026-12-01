@@ -323,7 +323,7 @@ impl Render for FileFinderView {
                                     this.selected_idx = i;
                                     this.refresh_preview(cx);
                                     cx.emit(FileFinderEvent::OpenFile {
-                                        path: abs,
+                                        path: abs.clone(),
                                         line: None,
                                     });
                                     cx.notify();
@@ -387,7 +387,7 @@ impl Render for FileFinderView {
                                         this.selected_idx = i;
                                         this.refresh_preview(cx);
                                         cx.emit(FileFinderEvent::OpenFile {
-                                            path: abs,
+                                            path: abs.clone(),
                                             line: line_no,
                                         });
                                         cx.notify();
@@ -491,7 +491,7 @@ impl Render for FileFinderView {
             // Click the scrim to dismiss the picker.
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|_this, _, _, cx| {
                     cx.emit(FileFinderEvent::Close);
                 }),
             )
@@ -568,7 +568,7 @@ impl Render for FileFinderView {
                                             .text_color(theme.text_muted)
                                             .on_mouse_down(
                                                 MouseButton::Left,
-                                                cx.listener(|this, _, _, cx| {
+                                                cx.listener(|_this, _, _, cx| {
                                                     cx.emit(FileFinderEvent::Close);
                                                 }),
                                             )
