@@ -293,6 +293,9 @@ impl Render for TerminalView {
         } else if let Some(term) = &self.terminal {
             let snap = term.snapshot();
             let cell = self.font_size;
+            // Row height in points; captured before the inner cell loop, where
+            // the loop variable `cell` shadows the font-size with a `&TermCell`.
+            let row_h = cell * 1.35;
             let mut rows = Vec::with_capacity(snap.lines.len());
 
             for (row_idx, row) in snap.lines.iter().enumerate() {
@@ -338,7 +341,7 @@ impl Render for TerminalView {
                         runs.push(
                             div()
                                 .relative()
-                                .h(px(cell * 1.35))
+                                .h(px(row_h))
                                 .flex()
                                 .items_center()
                                 // The character renders first so the caret bar
@@ -348,7 +351,7 @@ impl Render for TerminalView {
                                         .text_color(fg)
                                         .when(cell.bold, |d| d.font_weight(FontWeight::BOLD))
                                         .when(cell.italic, |d| d.italic())
-                                        .child(cell.ch),
+                                        .child(cell.ch.to_string()),
                                 )
                                 .child(
                                     div()
