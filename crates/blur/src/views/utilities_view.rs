@@ -9,7 +9,10 @@ use std::time::Duration;
 use blur_theme::Theme;
 use blur_ui::{badge, button, section_label, BadgeTone, ButtonVariant, TextInput, TextInputEvent};
 use blur_utils::{http, json, regex_tester};
-use gpui::{div, prelude::*, px, Context, Entity, FontWeight, MouseButton, Window};
+use gpui::{
+    div, prelude::*, px, Context, Entity, FontWeight, MouseButton, ScrollDelta, ScrollHandle,
+    ScrollWheelEvent, Window,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UtilityTab {
@@ -67,6 +70,9 @@ pub struct UtilitiesView {
     json_input: Entity<TextInput>,
     json_output: String,
     error: Option<String>,
+    /// Wheel-scroll handles for the HTTP request payload + response bodies.
+    payload_handle: ScrollHandle,
+    response_handle: ScrollHandle,
 }
 
 impl UtilitiesView {
@@ -132,6 +138,8 @@ impl UtilitiesView {
             json_input,
             json_output: default_pretty,
             error: None,
+            payload_handle: ScrollHandle::new(),
+            response_handle: ScrollHandle::new(),
         }
     }
 
@@ -228,7 +236,7 @@ impl Render for UtilitiesView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(14.0))
                             .text_size(px(12.0))
                             .child(
                                 div()
@@ -284,11 +292,11 @@ impl Render for UtilitiesView {
                 div()
                     .flex_1()
                     .w_full()
-                    .px(px(36.0))
-                    .py(px(22.0))
+                    .px(px(52.0))
+                    .py(px(34.0))
                     .flex()
                     .flex_col()
-                    .gap(px(16.0))
+                    .gap(px(24.0))
                     .overflow_hidden()
                     .when_some(self.error.clone(), |d, err| {
                         d.child(
@@ -364,7 +372,7 @@ impl UtilitiesView {
                     .bg(theme.surface_panel)
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .id("http-method-cycle")
@@ -475,7 +483,7 @@ impl UtilitiesView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(8.0))
+                                                    .gap(px(12.0))
                                                     .child(section_label("PAYLOAD BODY", theme))
                                                     .child(div().text_color(theme.border_strong).child("|"))
                                                     .child(
@@ -494,11 +502,25 @@ impl UtilitiesView {
                                     .child(
                                         div()
                                             .flex_1()
-                                            .p(px(12.0))
+                                            .p(px(16.0))
                                             .font_family(theme.mono_font.clone())
                                             .flex()
                                             .flex_col()
                                             .overflow_hidden()
+                                            .id("util-payload-scroll")
+                                            .track_scroll(&self.payload_handle)
+                                            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                                                let dy = match event.delta {
+                                                    ScrollDelta::Lines(pt) => pt.y * 24.0,
+                                                    ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                                                };
+                                                let cur = this.payload_handle.offset();
+                                                this.payload_handle.set_offset(gpui::Point {
+                                                    x: cur.x,
+                                                    y: cur.y + px(dy),
+                                                });
+                                                cx.notify();
+                                            }))
                                             .children(payload_rows),
                                     ),
                             )
@@ -560,7 +582,7 @@ impl UtilitiesView {
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(10.0))
+                                                    .gap(px(14.0))
                                                     .child(badge(
                                                         format!("{} OK", self.http_status.0),
                                                         BadgeTone::Success,
@@ -591,6 +613,20 @@ impl UtilitiesView {
                                             .flex()
                                             .flex_col()
                                             .overflow_hidden()
+                                            .id("util-response-scroll")
+                                            .track_scroll(&self.response_handle)
+                                            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                                                let dy = match event.delta {
+                                                    ScrollDelta::Lines(pt) => pt.y * 24.0,
+                                                    ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                                                };
+                                                let cur = this.response_handle.offset();
+                                                this.response_handle.set_offset(gpui::Point {
+                                                    x: cur.x,
+                                                    y: cur.y + px(dy),
+                                                });
+                                                cx.notify();
+                                            }))
                                             .children(resp_rows),
                                     ),
                             )
@@ -631,7 +667,7 @@ impl UtilitiesView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(8.0))
+                                            .gap(px(12.0))
                                             .child("last 8 calls")
                                             .child(div().text_color(theme.accent).child("∿∿∿")),
                                     ),
@@ -643,7 +679,7 @@ impl UtilitiesView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(14.0))
                     .font_family(theme.mono_font.clone())
                     .text_size(px(11.5))
                     .child(section_label("RECENT CALLS:", theme))
@@ -669,12 +705,12 @@ impl UtilitiesView {
             .overflow_hidden()
             .child(
                 div()
-                    .p(px(12.0))
+                    .p(px(16.0))
                     .rounded(px(8.0))
                     .bg(theme.surface_panel)
                     .flex()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(14.0))
                     .child(
                         div()
                             .flex_1()
@@ -684,7 +720,7 @@ impl UtilitiesView {
                             .bg(theme.canvas)
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(div().text_color(theme.text_muted).child("/"))
                             .child(div().flex_1().child(self.regex_input.clone()))
                             .child(div().text_color(theme.text_muted).child("/gm")),
@@ -760,7 +796,7 @@ impl UtilitiesView {
                                     .p(px(14.0))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(10.0))
+                                    .gap(px(14.0))
                                     .font_family(theme.mono_font.clone())
                                     .children(matches.into_iter().take(4).enumerate().map(
                                         |(i, m)| {
@@ -818,7 +854,7 @@ impl UtilitiesView {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(12.0))
                             .child(
                                 button("json-pret", "✦ Prettify (2 Spaces)", ButtonVariant::Secondary, theme)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -968,7 +1004,7 @@ impl UtilitiesView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .gap(px(12.0))
                                     .child(
                                         div()
                                             .font_family(theme.mono_font.clone())

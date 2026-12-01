@@ -34,8 +34,8 @@ use blur_lsp::{
 use blur_syntax::{InputEdit, LanguageRegistry, Syntax, TsPoint};
 use blur_theme::Theme;
 use gpui::{
-    div, prelude::*, px, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, FontWeight,
-    HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    div, prelude::*, px, svg, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
+    FontWeight, HighlightStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ScrollDelta, ScrollWheelEvent, StyledText, UnderlineStyle, Window,
 };
 
@@ -76,6 +76,15 @@ pub enum EditorEvent {
     RequestCodeActions { line: u32, character: u32, diagnostics: Vec<Diagnostic> },
     RequestFormat { tab_size: u32, insert_spaces: bool },
     Notification(String),
+    /// A primary-modifier keystroke the editor did not handle, forwarded to
+    /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
+    /// editor holds focus.
+    GlobalShortcut {
+        key: String,
+        shift: bool,
+        alt: bool,
+        ctrl: bool,
+    },
 }
 
 /// Native GPUI code editor entity.
@@ -86,12 +95,18 @@ pub struct EditorView {
     syntax: Option<Syntax>,
     _lang_registry: Arc<LanguageRegistry>,
     settings: EditorSettings,
+    /// True while a format-on-save cycle is in flight (prevents recursion).
+    pub format_save_pass: bool,
     vim: VimState,
 
     // Viewport & scrolling
     scroll_line: usize,
     scroll_col: usize,
     visible_lines: usize,
+    /// Distance (px) between the window's left edge and this editor's left edge
+    /// (i.e. the file-explorer sidebar width when it is visible). Used to map
+    /// mouse positions to text columns accurately.
+    left_inset: f32,
 
     // Mouse selection state
     is_dragging: bool,
@@ -176,10 +191,12 @@ impl EditorView {
             syntax,
             _lang_registry: lang_registry,
             settings,
+            format_save_pass: false,
             vim: VimState::default(),
             scroll_line: 0,
             scroll_col: 0,
             visible_lines: 36,
+            left_inset: 256.0,
             is_dragging: false,
             last_click_at: None,
             last_click_line: 0,
@@ -283,6 +300,11 @@ impl EditorView {
             NavigationMode::Helix => "HELIX",
             NavigationMode::Standard => "NORMAL",
         }
+    }
+
+    /// Updates the window-space left inset (sidebar width) used for mouse → column mapping.
+    pub fn set_left_inset(&mut self, inset: f32) {
+        self.left_inset = inset.max(0.0);
     }
 
     pub fn update_settings(&mut self, settings: EditorSettings, cx: &mut Context<Self>) {
@@ -416,6 +438,15 @@ impl EditorView {
             cx.emit(EditorEvent::DirtyChanged(false));
             cx.emit(EditorEvent::Saved(path));
         }
+        if self.settings.format_on_save
+            && !self.format_save_pass
+            && self.lsp_client.is_some()
+            && self.lsp_uri.is_some()
+        {
+            // Persist first, then format; the completion pass saves the edits.
+            self.format_save_pass = true;
+            self.trigger_format(cx);
+        }
         cx.notify();
         Ok(())
     }
@@ -519,6 +550,12 @@ impl EditorView {
     }
 
     fn maybe_auto_complete(&mut self, inserted: &str, cx: &mut Context<Self>) {
+        // Markdown is prose: the marksman LSP returns table/heading snippets
+        // that show up as ghost-text completions while typing. Skip autocomplete
+        // entirely for markdown buffers.
+        if self.language_name() == "markdown" {
+            return;
+        }
         let trigger_char = matches!(inserted, "." | ":" | ">");
         let (_, prefix) = identifier_prefix_at(&self.buffer, self.selections.primary().head);
         if trigger_char || (self.lsp_client.is_some() && !prefix.is_empty()) || prefix.len() >= 2 {
@@ -1085,14 +1122,16 @@ impl EditorView {
                     return;
                 }
                 "space" => {
-                    self.refresh_completion_candidates();
-                    self.show_completions = !self.candidates.is_empty();
-                    let pos = self.buffer.char_to_lsp(self.selections.primary().head);
-                    cx.emit(EditorEvent::RequestCompletion {
-                        line: pos.line,
-                        character: pos.character,
-                    });
-                    cx.notify();
+                    if self.language_name() != "markdown" {
+                        self.refresh_completion_candidates();
+                        self.show_completions = !self.candidates.is_empty();
+                        let pos = self.buffer.char_to_lsp(self.selections.primary().head);
+                        cx.emit(EditorEvent::RequestCompletion {
+                            line: pos.line,
+                            character: pos.character,
+                        });
+                        cx.notify();
+                    }
                     return;
                 }
                 "i" if shift => {
@@ -1103,7 +1142,24 @@ impl EditorView {
                     });
                     return;
                 }
-                _ => {}
+                _ => {
+                    // Forward unhandled primary-modifier keys to the shell so
+                    // global shortcuts (palette, finder, scale, quit) work while
+                    // the editor holds focus. Only in Standard mode — Vim/Emacs/
+                    // Helix own the ctrl-letter space. Ctrl+Alt+Shift+F (format)
+                    // is left to the handler below.
+                    if self.settings.navigation_mode == NavigationMode::Standard
+                        && !(alt && shift && ks.key.eq_ignore_ascii_case("f"))
+                    {
+                        cx.emit(EditorEvent::GlobalShortcut {
+                            key: ks.key.clone(),
+                            shift,
+                            alt,
+                            ctrl: true,
+                        });
+                        return;
+                    }
+                }
             }
         }
 
@@ -1280,22 +1336,34 @@ impl EditorView {
                 );
                 self.after_edit(&deltas, cx);
             }
+            "tab" if primary_mod => {
+                // Ctrl/Cmd+Tab switches open buffers: forward to the shell.
+                cx.emit(EditorEvent::GlobalShortcut {
+                    key: "tab".to_string(),
+                    shift,
+                    alt,
+                    ctrl: primary_mod,
+                });
+            }
+            "tab" if shift => {
+                let deltas = ops::outdent(
+                    &mut self.buffer,
+                    &mut self.selections,
+                    self.settings.tab_size,
+                    self.settings.insert_spaces,
+                );
+                self.after_edit(&deltas, cx);
+            }
             "tab" => {
-                let deltas = if shift {
-                    ops::outdent(
-                        &mut self.buffer,
-                        &mut self.selections,
-                        self.settings.tab_size,
-                        self.settings.insert_spaces,
-                    )
-                } else {
-                    ops::indent(
-                        &mut self.buffer,
-                        &mut self.selections,
-                        self.settings.tab_size,
-                        self.settings.insert_spaces,
-                    )
-                };
+                // Plain Tab indents the current line/selection. Tab switching
+                // is Ctrl+Tab (forwarded above). Shift+Tab above still outdents.
+                // Auto-indent on Enter is unaffected.
+                let deltas = ops::indent(
+                    &mut self.buffer,
+                    &mut self.selections,
+                    self.settings.tab_size,
+                    self.settings.insert_spaces,
+                );
                 self.after_edit(&deltas, cx);
             }
             _ => {
@@ -1552,10 +1620,9 @@ impl Render for EditorView {
         let is_block_cursor = self.settings.navigation_mode == NavigationMode::Vim
             && self.vim.mode != VimMode::Insert;
 
-        // Calculate approximate code column origin X for mouse click column mapping
-        let vp_w = f32::from(window.viewport_size().width);
-        let content_area_w = (vp_w - 256.0 - 80.0).max(400.0);
-        let centered_left = 256.0 + 40.0 + ((content_area_w - 840.0).max(0.0) / 2.0) + 64.0;
+        // Window-space X of the first code column for mouse click column mapping:
+        // sidebar inset + 40px content padding + 58px gutter + 8px text padding.
+        let text_origin_x = self.left_inset + 40.0 + 58.0 + 8.0;
 
         let mut rows = Vec::with_capacity(display_lines.len());
         let mut span_cursor = 0usize;
@@ -1694,7 +1761,9 @@ impl Render for EditorView {
                 }
             }
 
-            line_highlights.sort_by_key(|(r, _)| (r.start, r.end));
+            // Sort, then merge into disjoint segments: `with_highlights`
+            // misaligns runs when ranges overlap (selection wiping keyword color).
+            line_highlights = highlight::merge_overlapping(line_highlights);
 
             let is_active_line = cursors_by_line.contains_key(&line_idx);
             let line_num_str = if self.settings.relative_line_numbers && line_idx != primary_pt.line
@@ -1725,7 +1794,8 @@ impl Render for EditorView {
                 visible_text.to_string()
             };
 
-            let styled = if line_highlights.is_empty() || visible_text.is_empty() {
+
+            let styled = if line_highlights.is_empty() {
                 StyledText::new(display_str)
             } else {
                 StyledText::new(display_str).with_highlights(line_highlights)
@@ -1752,7 +1822,7 @@ impl Render for EditorView {
                                     .w(if is_block_cursor {
                                         px(approx_char_w.max(7.5))
                                     } else {
-                                        px(2.0)
+                                        px(1.5)
                                     })
                                     .h(px(line_height_px - 6.0))
                                     .bg(if is_block_cursor {
@@ -1792,14 +1862,21 @@ impl Render for EditorView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                        let rel_x = (f32::from(ev.position.x) - centered_left).max(0.0);
+                        let rel_x = (f32::from(ev.position.x) - text_origin_x).max(0.0);
                         let col = (rel_x / approx_char_w).round() as usize;
                         this.handle_line_mouse_down(line_idx, col, ev, window, cx);
                     }),
                 )
                 .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
                     if this.is_dragging {
-                        let rel_x = (f32::from(ev.position.x) - centered_left).max(0.0);
+                        // The button may have been released outside the canvas
+                        // (where no mouse-up listener is attached) — treat a
+                        // move with no pressed button as the end of the drag.
+                        if ev.pressed_button.is_none() {
+                            this.is_dragging = false;
+                            return;
+                        }
+                        let rel_x = (f32::from(ev.position.x) - text_origin_x).max(0.0);
                         let col = (rel_x / approx_char_w).round() as usize;
                         this.handle_line_mouse_move(line_idx, col, cx);
                     }
@@ -1835,6 +1912,7 @@ impl Render for EditorView {
                             div()
                                 .id(("fold-btn", line_idx))
                                 .w(px(10.0))
+                                .flex_shrink_0()
                                 .text_size(px(10.0))
                                 .text_color(Theme::with_alpha(theme.text_muted, 0.5))
                                 .when(is_foldable, |d| {
@@ -1846,7 +1924,20 @@ impl Render for EditorView {
                                                 this.toggle_fold_at(line_idx, cx);
                                             }),
                                         )
-                                        .child(if is_folded { "▸" } else { "▾" })
+                                        .child(
+                                            svg()
+                                                .path(if is_folded {
+                                                    "icons/chevron-right.svg"
+                                                } else {
+                                                    "icons/chevron-down.svg"
+                                                })
+                                                .w(px(9.0))
+                                                .h(px(9.0))
+                                                .text_color(Theme::with_alpha(
+                                                    theme.text_muted,
+                                                    0.5,
+                                                )),
+                                        )
                                 }),
                         )
                         .child(
@@ -2024,56 +2115,6 @@ impl Render for EditorView {
             }
         }
 
-        // Bottom Soft Thought Marker: Quiet Reflection Note (1:1 Stitch Focused Editor)
-        if last_vis_line + 3 >= total_lines {
-            rows.push(
-                div()
-                    .mt(px(28.0))
-                    .p(px(14.0))
-                    .rounded(px(4.0))
-                    .bg(Theme::with_alpha(theme.canvas, 0.65))
-                    .flex()
-                    .items_start()
-                    .gap(px(14.0))
-                    .child(
-                        div()
-                            .mt(px(2.0))
-                            .text_size(px(14.0))
-                            .text_color(Theme::with_alpha(theme.text_muted, 0.45))
-                            .child("✽"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(Theme::with_alpha(theme.text_muted, 0.55))
-                                    .child("READING BUFFER · FLOW CHECK"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .text_size(px(12.0))
-                                    .text_color(theme.text_secondary)
-                                    .child("Line 18 contains uncommitted stream optimizations. All 14 test fixtures in")
-                                    .child(
-                                        div()
-                                            .text_color(theme.accent)
-                                            .child("tests/stream.rs"),
-                                    )
-                                    .child("pass with zero jitter."),
-                            ),
-                    )
-                    .into_any_element(),
-            );
-        }
-
         // Compute vertical scrollbar thumb metrics
         let thumb_ratio = (visible_cap as f32 / total_lines as f32).clamp(0.08, 1.0);
         let scroll_ratio = if total_lines > visible_cap {
@@ -2099,7 +2140,16 @@ impl Render for EditorView {
             .relative()
             .size_full()
             .bg(theme.surface)
-            .font_family(theme.mono_font.clone())
+            // Honor the user's configured editor typeface (settings → Typography),
+            // falling back to the theme's mono font when unset.
+            .font_family({
+                let configured = self.settings.font_family.trim();
+                if configured.is_empty() {
+                    theme.mono_font.clone()
+                } else {
+                    configured.to_string()
+                }
+            })
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
@@ -2135,8 +2185,7 @@ impl Render for EditorView {
                         .py(px(6.0))
                         .child(
                             div()
-                                .max_w(px(840.0))
-                                .mx_auto()
+                                .w_full()
                                 .px(px(12.0))
                                 .py(px(6.0))
                                 .rounded(px(6.0))
@@ -2279,7 +2328,7 @@ impl Render for EditorView {
                         ),
                 )
             })
-            // Centered editorial code stream (1:1 Stitch max-w-[84ch])
+            // Editorial code stream — flush against the sidebar (no dead gutter gap)
             .child(
                 div()
                     .relative()
@@ -2288,12 +2337,10 @@ impl Render for EditorView {
                     .px(px(40.0))
                     .pt(px(8.0))
                     .flex()
-                    .justify_center()
                     .overflow_hidden()
                     .child(
                         div()
                             .w_full()
-                            .max_w(px(840.0))
                             .flex()
                             .flex_col()
                             .children(rows),

@@ -85,7 +85,6 @@ fn standard_bindings(p: &str) -> Vec<KeyBindingSpec> {
     add(format!("{p}-k {p}-t"), "workspace.theme_selector");
     add(format!("{p}-k z"), "workspace.zen_mode");
     add(format!("{p}-1"), "workspace.view_editor");
-    add(format!("{p}-2"), "workspace.view_git");
     add(format!("{p}-3"), "workspace.view_lsp");
     add(format!("{p}-4"), "workspace.view_utilities");
     add(format!("{p}-5"), "workspace.view_settings");
@@ -98,6 +97,9 @@ fn standard_bindings(p: &str) -> Vec<KeyBindingSpec> {
     // Editor
     add(format!("{p}-s"), "editor.save");
     add(format!("{p}-k s"), "editor.save_all");
+    add(format!("{p}-="), "editor.increase_font_size");
+    add(format!("{p}--"), "editor.decrease_font_size");
+    add(format!("{p}-0"), "editor.reset_font_size");
     add(format!("{p}-w"), "editor.close_tab");
     add("ctrl-tab".to_string(), "editor.next_tab");
     add("ctrl-shift-tab".to_string(), "editor.prev_tab");
@@ -134,8 +136,7 @@ fn standard_bindings(p: &str) -> Vec<KeyBindingSpec> {
     add(format!("{p}-["), "editor.outdent");
     add(format!("{p}-shift-v"), "editor.markdown_preview");
 
-    // Git & Tasks
-    add(format!("{p}-k {p}-g"), "git.graph");
+    // Tasks
     add(format!("{p}-shift-b"), "task.run");
 
     b

@@ -20,7 +20,6 @@ pub struct Settings {
     pub editor: EditorSettings,
     pub ui: UiSettings,
     pub terminal: TerminalSettings,
-    pub git: GitSettings,
     pub lsp: LspSettings,
     pub files: FileSettings,
     pub extensions: ExtensionSettings,
@@ -32,7 +31,6 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             ui: UiSettings::default(),
             terminal: TerminalSettings::default(),
-            git: GitSettings::default(),
             lsp: LspSettings::default(),
             files: FileSettings::default(),
             extensions: ExtensionSettings::default(),
@@ -81,7 +79,7 @@ inlay_hints = true
 
 [ui]
 # Active color theme name.
-theme = "Furusato Slate"
+theme = "Furusato"
 # Proportional font family used for UI chrome.
 ui_font_family = "Geist"
 # UI font size in points.
@@ -94,6 +92,15 @@ density = "comfortable"
 show_minimap = false
 # Start in distraction-free Zen Mode.
 zen_mode = false
+# Visible top-bar navigation tabs. Any of: "editor", "file_finder",
+# "version_control", "protocols_lsp", "utilities", "theme", "settings".
+nav_tabs = ["editor", "file_finder", "version_control", "protocols_lsp", "utilities", "theme", "settings"]
+# Header / editor chrome item visibility (customizable in Settings > Tabs & Page Navigation).
+top_bar_breadcrumb = true
+top_bar_search = true
+top_bar_stats = true
+top_bar_actions = true
+top_bar_quick_actions = true
 
 [terminal]
 # Override default shell executable (uses $SHELL when unset).
@@ -112,20 +119,6 @@ scrollback = 10000
 cursor_blink = true
 # Automatically copy selected text to clipboard.
 copy_on_select = false
-
-[git]
-# Enable Git integration.
-enabled = true
-# Periodically fetch from remotes in the background.
-auto_fetch = false
-# Interval in seconds between automatic fetches.
-auto_fetch_interval_secs = 300
-# Show inline git blame annotation on the active line.
-show_inline_blame = false
-# Show added/modified/deleted indicators in the editor gutter.
-show_gutter_diff = true
-# Prompt before running git push/pull sync actions.
-confirm_sync = false
 
 [lsp]
 # Enable Language Server Protocol integration.
@@ -216,6 +209,40 @@ pub enum UiDensity {
     Comfortable,
 }
 
+impl UiDensity {
+    /// Multiplier applied to every `Theme::scaled` value.
+    pub fn scale_factor(&self) -> f32 {
+        match self {
+            UiDensity::Compact => 0.9,
+            UiDensity::Comfortable => 1.0,
+        }
+    }
+
+    /// Stable lowercase name matching the TOML serialization.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            UiDensity::Compact => "compact",
+            UiDensity::Comfortable => "comfortable",
+        }
+    }
+}
+
+/// Default set of top-bar navigation tabs (all visible).
+fn default_nav_tabs() -> Vec<String> {
+    [
+        "editor",
+        "file_finder",
+        "version_control",
+        "protocols_lsp",
+        "utilities",
+        "theme",
+        "settings",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
 /// User interface theme and layout settings.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -227,18 +254,41 @@ pub struct UiSettings {
     pub density: UiDensity,
     pub show_minimap: bool,
     pub zen_mode: bool,
+    /// Visible top-bar navigation tabs (keys: `editor`, `file_finder`,
+    /// `version_control`, `protocols_lsp`, `utilities`, `theme`, `settings`).
+    pub nav_tabs: Vec<String>,
+    /// Show the active-file breadcrumb in the header bar.
+    pub top_bar_breadcrumb: bool,
+    /// Show the centered command-palette search trigger in the editor quiet bar.
+    pub top_bar_search: bool,
+    /// Show ambient stats (lines / tabs) in the editor quiet bar.
+    pub top_bar_stats: bool,
+    /// Show the preview / terminal quick-action buttons in the editor quiet bar.
+    pub top_bar_actions: bool,
+    /// Show the palette summoner + theme switcher buttons in the header bar.
+    pub top_bar_quick_actions: bool,
+    /// Corner radius (px) applied to the header nav pills / tab section.
+    /// Driven live from the Theme Studio geometry cards.
+    pub tab_radius: f32,
 }
 
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
-            theme: "Furusato Slate".to_string(),
+            theme: "Furusato".to_string(),
             ui_font_family: "Geist".to_string(),
             ui_font_size: 13.0,
             ui_scale: 1.0,
             density: UiDensity::Comfortable,
             show_minimap: false,
             zen_mode: false,
+            nav_tabs: default_nav_tabs(),
+            top_bar_breadcrumb: true,
+            top_bar_search: true,
+            top_bar_stats: true,
+            top_bar_actions: true,
+            top_bar_quick_actions: true,
+            tab_radius: 8.0,
         }
     }
 }
@@ -268,31 +318,6 @@ impl Default for TerminalSettings {
             scrollback: 10_000,
             cursor_blink: true,
             copy_on_select: false,
-        }
-    }
-}
-
-/// Git integration settings.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct GitSettings {
-    pub enabled: bool,
-    pub auto_fetch: bool,
-    pub auto_fetch_interval_secs: u64,
-    pub show_inline_blame: bool,
-    pub show_gutter_diff: bool,
-    pub confirm_sync: bool,
-}
-
-impl Default for GitSettings {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            auto_fetch: false,
-            auto_fetch_interval_secs: 300,
-            show_inline_blame: false,
-            show_gutter_diff: true,
-            confirm_sync: false,
         }
     }
 }
@@ -589,9 +614,21 @@ impl ConfigStore {
     /// Updates a single dotted key (e.g. `"editor.font_size"`) in the user config file,
     /// preserving all other keys, writes the file, and reloads the store.
     pub fn set_user_value(&mut self, dotted_key: &str, value: toml::Value) -> Result<()> {
-        let segments: Vec<&str> = dotted_key.split('.').filter(|s| !s.is_empty()).collect();
-        if segments.is_empty() {
-            return Err(anyhow!("configuration key cannot be empty"));
+        self.set_user_values(&[(dotted_key, value)])
+    }
+
+    /// Updates several dotted keys in the user config file in a single read/modify/write
+    /// cycle, then reloads the store once. Keys are applied in order, so later keys win
+    /// when they address the same leaf.
+    pub fn set_user_values(&mut self, values: &[(&str, toml::Value)]) -> Result<()> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        for (key, _) in values {
+            let segments: Vec<&str> = key.split('.').filter(|s| !s.is_empty()).collect();
+            if segments.is_empty() {
+                return Err(anyhow!("configuration key cannot be empty"));
+            }
         }
 
         let mut root_table = if self.user_path.exists() {
@@ -612,21 +649,24 @@ impl ConfigStore {
             toml::Table::new()
         };
 
-        let mut current = &mut root_table;
-        for &segment in &segments[..segments.len() - 1] {
-            let entry = current
-                .entry(segment.to_string())
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-            if !entry.is_table() {
-                *entry = toml::Value::Table(toml::Table::new());
+        for (dotted_key, value) in values {
+            let segments: Vec<&str> = dotted_key.split('.').filter(|s| !s.is_empty()).collect();
+            let mut current = &mut root_table;
+            for &segment in &segments[..segments.len() - 1] {
+                let entry = current
+                    .entry(segment.to_string())
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if !entry.is_table() {
+                    *entry = toml::Value::Table(toml::Table::new());
+                }
+                current = entry
+                    .as_table_mut()
+                    .ok_or_else(|| anyhow!("failed to descend into table '{segment}'"))?;
             }
-            current = entry
-                .as_table_mut()
-                .ok_or_else(|| anyhow!("failed to descend into table '{segment}'"))?;
-        }
 
-        let leaf = segments[segments.len() - 1];
-        current.insert(leaf.to_string(), value);
+            let leaf = segments[segments.len() - 1];
+            current.insert(leaf.to_string(), value.clone());
+        }
 
         if let Some(parent) = self.user_path.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
@@ -640,7 +680,19 @@ impl ConfigStore {
             format!("failed to write user config {}", self.user_path.display())
         })?;
 
-        self.reload()
+        let errors_before = self.errors().len();
+        self.reload()?;
+        // A reload that recorded NEW errors (bad value types, unparseable layers)
+        // leaves `settings` untouched — report that instead of claiming success,
+        // otherwise callers push stale values to live views with no signal.
+        // Pre-existing workspace/user parse errors are ignored here: they did
+        // not come from this write.
+        if self.errors().len() > errors_before {
+            if let Some(err) = self.errors().last() {
+                return Err(anyhow!(err.clone()));
+            }
+        }
+        Ok(())
     }
 
     /// Returns parse or validation errors encountered during the most recent load/reload.
