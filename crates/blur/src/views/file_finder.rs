@@ -111,6 +111,7 @@ impl FileFinderView {
             TextInputEvent::MoveUp => {
                 if this.selected_idx > 0 {
                     this.selected_idx -= 1;
+                    this.results_handle.scroll_to_item(this.selected_idx);
                     this.refresh_preview(cx);
                 }
             }
@@ -118,6 +119,7 @@ impl FileFinderView {
                 let max = this.result_count().saturating_sub(1);
                 if this.selected_idx < max {
                     this.selected_idx += 1;
+                    this.results_handle.scroll_to_item(this.selected_idx);
                     this.refresh_preview(cx);
                 }
             }
@@ -211,6 +213,7 @@ impl FileFinderView {
 
     fn run_query(&mut self, q: &str, cx: &mut Context<Self>) {
         self.selected_idx = 0;
+        self.results_handle.scroll_to_item(0);
         if q == "src/protocol rust" {
             self.using_showcase = true;
             cx.notify();
@@ -277,6 +280,12 @@ impl FileFinderView {
                 self.preview_path = Some(path);
             }
             self.preview_line = line;
+        }
+        // Scroll the preview to the matched line when there is one.
+        if let Some(ln) = self.preview_line {
+            if ln > 0 && (ln - 1) < self.preview_lines.len() {
+                self.preview_handle.scroll_to_item(ln - 1);
+            }
         }
         cx.notify();
     }
@@ -440,12 +449,63 @@ impl Render for FileFinderView {
 
         let mode_label = match self.mode {
             FinderMode::Files => "FILES",
-            FinderMode::ProjectSearch => "SEARCH IN FILES",
+            FinderMode::ProjectSearch => "FIND IN FILES",
             FinderMode::Recent => "RECENT",
         };
         let count = self.result_count();
 
-        // Segmented mode toggle — small, understated tabs (fzf/telescope style).
+        // Live preview rows for the selected file (telescope-style preview).
+        let preview_rows: Vec<gpui::AnyElement> = self
+            .preview_lines
+            .iter()
+            .enumerate()
+            .take(60)
+            .map(|(idx, line)| {
+                let ln = idx + 1;
+                let is_target = self.preview_line == Some(ln);
+                div()
+                    .w_full()
+                    .h(px(22.0))
+                    .px(px(10.0))
+                    .rounded(px(3.0))
+                    .when(is_target, |d| d.bg(theme.surface_hover))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .text_size(px(12.0))
+                    .child(
+                        div()
+                            .w(px(38.0))
+                            .flex_shrink_0()
+                            .text_color(if is_target {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(format!("{ln:>3}")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(if is_target {
+                                theme.text
+                            } else {
+                                theme.text_secondary
+                            })
+                            .child(line.clone()),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let preview_name = self
+            .preview_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("preview")
+            .to_string();
+
+        // Segmented mode toggle.
         let toggle = |theme: &Theme,
                       cx: &Context<Self>,
                       label: &str,
@@ -481,14 +541,15 @@ impl Render for FileFinderView {
 
         div()
             .size_full()
-            .bg(theme.scrim)
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(48.0))
+            .justify_start()
+            .pt(px(40.0))
             .pb(px(24.0))
             .overflow_hidden()
-            // Click the scrim to dismiss the picker.
+            // Transparent modal: click outside the panel to dismiss. No dark
+            // scrim — the editor shows through around the floating picker.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _, _, cx| {
@@ -498,9 +559,9 @@ impl Render for FileFinderView {
             .child(
                 div()
                     .id("ff-overlay")
-                    .w(px(860.0))
-                    .max_w(px(860.0))
-                    .max_h(theme.scaled(540.0))
+                    .w(px(980.0))
+                    .max_w(px(980.0))
+                    .max_h(theme.scaled(580.0))
                     .bg(theme.surface)
                     .border_1()
                     .border_color(theme.border)
@@ -508,12 +569,11 @@ impl Render for FileFinderView {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    // Keep clicks inside the card from closing the picker.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    // Prompt row: '>' + search input, result count on the right.
+                    // Prompt header: '>' + search input + close.
                     .child(
                         div()
-                            .h(theme.scaled(46.0))
+                            .h(theme.scaled(48.0))
                             .px(theme.scaled(14.0))
                             .border_b_1()
                             .border_color(theme.border)
@@ -530,13 +590,22 @@ impl Render for FileFinderView {
                             .child(div().flex_1().child(self.query_input.clone()))
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .text_size(px(10.5))
+                                    .id("ff-close")
+                                    .px(px(6.0))
+                                    .py(px(3.0))
+                                    .cursor_pointer()
+                                    .text_size(px(14.0))
                                     .text_color(theme.text_muted)
-                                    .child(format!("{} results", count)),
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|_this, _, _, cx| {
+                                            cx.emit(FileFinderEvent::Close);
+                                        }),
+                                    )
+                                    .child("×"),
                             ),
                     )
-                    // Mode tabs (left) + keyboard hint (right).
+                    // Mode tabs (left) + result count (right).
                     .child(
                         div()
                             .px(theme.scaled(14.0))
@@ -561,7 +630,7 @@ impl Render for FileFinderView {
                                     .child(toggle(
                                         &theme,
                                         cx,
-                                        "Search",
+                                        "Find in Files",
                                         self.mode == FinderMode::ProjectSearch,
                                         FinderMode::ProjectSearch,
                                     ))
@@ -575,62 +644,147 @@ impl Render for FileFinderView {
                             )
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
                                     .text_size(px(10.5))
                                     .text_color(theme.text_muted)
-                                    .child("↑↓ navigate")
-                                    .child("·")
-                                    .child("Enter open")
-                                    .child("·")
-                                    .child("Esc close"),
+                                    .child(format!("{} · {} results", mode_label, count)),
                             ),
                     )
-                    // Scrollable results list.
+                    // Split body: results list (left) + live preview (right).
                     .child(
                         div()
-                            .id("ff-results-scroll")
                             .flex_1()
                             .min_h_0()
-                            .p(theme.scaled(6.0))
-                            .overflow_hidden()
-                            .track_scroll(&self.results_handle)
-                            .on_scroll_wheel(cx.listener(
-                                |this, event: &ScrollWheelEvent, _, cx| {
-                                    let dy = match event.delta {
-                                        ScrollDelta::Lines(pt) => pt.y * 24.0,
-                                        ScrollDelta::Pixels(pt) => f32::from(pt.y),
-                                    };
-                                    let cur = this.results_handle.offset();
-                                    this.results_handle.set_offset(gpui::Point {
-                                        x: cur.x,
-                                        y: cur.y + px(dy),
-                                    });
-                                    cx.notify();
-                                },
-                            ))
                             .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .when(rows.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .py(px(32.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(12.0))
-                                        .text_color(theme.text_muted)
-                                        .child(match self.mode {
-                                            FinderMode::Files => "No matching files",
-                                            FinderMode::ProjectSearch => "No matches in files",
-                                            FinderMode::Recent => "No recent buffers",
-                                        }),
-                                )
-                            })
-                            .children(rows),
+                            .overflow_hidden()
+                            // Left: scrollable results list.
+                            .child(
+                                div()
+                                    .w(px(420.0))
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_hidden()
+                                    .border_r_1()
+                                    .border_color(theme.border)
+                                    .child(
+                                        div()
+                                            .px(theme.scaled(12.0))
+                                            .py(theme.scaled(7.0))
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .child("RESULTS"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ff-results-scroll")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .p(theme.scaled(6.0))
+                                            .overflow_hidden()
+                                            .track_scroll(&self.results_handle)
+                                            .on_scroll_wheel(cx.listener(
+                                                |this, event: &ScrollWheelEvent, _, cx| {
+                                                    let dy = match event.delta {
+                                                        ScrollDelta::Lines(pt) => pt.y * 24.0,
+                                                        ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                                                    };
+                                                    let cur = this.results_handle.offset();
+                                                    this.results_handle.set_offset(gpui::Point {
+                                                        x: cur.x,
+                                                        y: cur.y + px(dy),
+                                                    });
+                                                    cx.notify();
+                                                },
+                                            ))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .when(rows.is_empty(), |d| {
+                                                d.child(
+                                                    div()
+                                                        .w_full()
+                                                        .py(px(32.0))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(12.0))
+                                                        .text_color(theme.text_muted)
+                                                        .child(match self.mode {
+                                                            FinderMode::Files => "No matching files",
+                                                            FinderMode::ProjectSearch => "No matches in files",
+                                                            FinderMode::Recent => "No recent buffers",
+                                                        }),
+                                                )
+                                            })
+                                            .children(rows),
+                                    ),
+                            )
+                            // Right: live preview of the selected file.
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .px(theme.scaled(12.0))
+                                            .py(theme.scaled(7.0))
+                                            .border_b_1()
+                                            .border_color(theme.border)
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(6.0))
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme.text_muted)
+                                                    .child("PREVIEW")
+                                                    .child(div().text_color(theme.border).child("·"))
+                                                    .child(
+                                                        div()
+                                                            .text_color(theme.text_secondary)
+                                                            .child(preview_name),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme.text_muted)
+                                                    .child(format!("{} lines", self.preview_lines.len())),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("ff-preview-scroll")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .p(theme.scaled(6.0))
+                                            .overflow_hidden()
+                                            .track_scroll(&self.preview_handle)
+                                            .on_scroll_wheel(cx.listener(
+                                                |this, event: &ScrollWheelEvent, _, cx| {
+                                                    let dy = match event.delta {
+                                                        ScrollDelta::Lines(pt) => pt.y * 24.0,
+                                                        ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                                                    };
+                                                    let cur = this.preview_handle.offset();
+                                                    this.preview_handle.set_offset(gpui::Point {
+                                                        x: cur.x,
+                                                        y: cur.y + px(dy),
+                                                    });
+                                                    cx.notify();
+                                                },
+                                            ))
+                                            .flex()
+                                            .flex_col()
+                                            .children(preview_rows),
+                                    ),
+                            )
                     )
             )
     }
