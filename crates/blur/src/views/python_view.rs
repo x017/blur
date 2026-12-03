@@ -67,8 +67,9 @@ impl PythonView {
     }
 
     fn action_button(
+        &self,
         id: &'static str,
-        label: &str,
+        label: &'static str,
         variant: ButtonVariant,
         action: PythonAction,
         theme: &Theme,

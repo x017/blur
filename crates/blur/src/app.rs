@@ -2477,7 +2477,7 @@ impl Render for AppShell {
         let active_mode_label = if self.mode == WorkspaceMode::Python {
             "PYTHON".to_string()
         } else {
-            active_mode_label
+            active_mode_label.to_string()
         };
 
         let ui_cfg = self.config.settings().ui.clone();

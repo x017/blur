@@ -189,9 +189,13 @@ impl SettingsView {
                     Some(v.clone())
                 };
                 cx.emit(SettingsViewEvent::SettingsChanged);
+                let msg = if v.is_empty() {
+                    "auto-detect".to_string()
+                } else {
+                    v.clone()
+                };
                 cx.emit(SettingsViewEvent::Notify(format!(
-                    "Python interpreter → {}",
-                    v.is_empty() ? "auto-detect" : &v
+                    "Python interpreter → {msg}"
                 )));
                 cx.notify();
             }
