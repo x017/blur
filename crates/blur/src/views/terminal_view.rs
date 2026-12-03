@@ -135,6 +135,19 @@ impl TerminalView {
         self.terminal.as_ref().map(|t| t.is_alive()).unwrap_or(false)
     }
 
+    /// Write a raw command (with trailing newline) to the PTY, as if typed.
+    /// Used by Python IDE actions (Run File, REPL, Ruff, Pip) to drive the
+    /// integrated terminal. Returns `false` when no terminal is spawned.
+    pub fn write_command(&mut self, command: &str) -> bool {
+        match &self.terminal {
+            Some(term) if term.is_alive() => {
+                term.write(command.as_bytes());
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(term) = &self.terminal else { return };
         let ks = &event.keystroke;

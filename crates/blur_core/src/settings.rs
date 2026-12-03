@@ -21,6 +21,7 @@ pub struct Settings {
     pub ui: UiSettings,
     pub terminal: TerminalSettings,
     pub lsp: LspSettings,
+    pub python: PythonSettings,
     pub files: FileSettings,
     pub extensions: ExtensionSettings,
 }
@@ -32,6 +33,7 @@ impl Default for Settings {
             ui: UiSettings::default(),
             terminal: TerminalSettings::default(),
             lsp: LspSettings::default(),
+            python: PythonSettings::default(),
             files: FileSettings::default(),
             extensions: ExtensionSettings::default(),
         }
@@ -132,6 +134,16 @@ enabled = true
 # languages = ["rust"]
 # root_markers = ["Cargo.toml"]
 # enabled = true
+
+[python]
+# Python interpreter path. Leave unset to auto-detect a project virtualenv
+# (.venv/bin/python) and fall back to python3 on PATH.
+# interpreter = "/home/user/.venv/bin/python"
+# Automatically detect a Python interpreter when `interpreter` is unset.
+auto_detect = true
+# Extra arguments appended when running a Python file, e.g. ["-u"] for
+# unbuffered output, or ["-m", "pytest"] to run a module.
+run_args = []
 
 [files]
 # Glob patterns excluded from file tree, index, and search.
@@ -318,6 +330,30 @@ impl Default for TerminalSettings {
             scrollback: 10_000,
             cursor_blink: true,
             copy_on_select: false,
+        }
+    }
+}
+
+/// Python IDE settings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PythonSettings {
+    /// Explicit interpreter path. When set (and present on disk) it wins over
+    /// auto-detection. Leave unset to auto-detect a project virtualenv.
+    pub interpreter: Option<String>,
+    /// Automatically detect a Python interpreter (virtualenv, then PATH).
+    pub auto_detect: bool,
+    /// Extra arguments appended when running a Python file, e.g.
+    /// `["-u"]` for unbuffered output or `["-m", "pytest"]`.
+    pub run_args: Vec<String>,
+}
+
+impl Default for PythonSettings {
+    fn default() -> Self {
+        Self {
+            interpreter: None,
+            auto_detect: true,
+            run_args: Vec::new(),
         }
     }
 }

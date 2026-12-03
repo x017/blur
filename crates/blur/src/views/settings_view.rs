@@ -19,6 +19,7 @@ pub enum SettingsCategory {
     Keybindings,
     Typography,
     Lsp,
+    Python,
     Theme,
     Telemetry,
     RawToml,
@@ -68,6 +69,8 @@ pub struct SettingsPatch {
     pub lsp_enabled: bool,
     pub files_show_hidden: bool,
     pub files_respect_gitignore: bool,
+    pub python_interpreter: Option<String>,
+    pub python_auto_detect: bool,
 }
 
 fn default_nav_tabs() -> Vec<String> {
@@ -118,6 +121,11 @@ pub struct SettingsView {
     files_show_hidden: bool,
     files_respect_gitignore: bool,
 
+    // Python IDE
+    python_interpreter: Option<String>,
+    python_auto_detect: bool,
+    python_interpreter_input: Entity<TextInput>,
+
     // Font library state (system fonts enumerated once at construction).
     font_target: FontTarget,
     font_names: Vec<String>,
@@ -159,6 +167,38 @@ impl SettingsView {
         })
         .detach();
 
+        let python_interpreter_input = cx.new(|cx| {
+            TextInput::new("Python interpreter path\u{2026}", cx).font_size(13.0)
+        });
+        cx.subscribe(&python_interpreter_input, |this, _input, ev: &TextInputEvent, cx| match ev {
+            TextInputEvent::Changed(q) => {
+                let v = q.trim().to_string();
+                this.python_interpreter = if v.is_empty() {
+                    None
+                } else {
+                    Some(v.clone())
+                };
+                cx.emit(SettingsViewEvent::SettingsChanged);
+                cx.notify();
+            }
+            TextInputEvent::Submit(q) => {
+                let v = q.trim().to_string();
+                this.python_interpreter = if v.is_empty() {
+                    None
+                } else {
+                    Some(v.clone())
+                };
+                cx.emit(SettingsViewEvent::SettingsChanged);
+                cx.emit(SettingsViewEvent::Notify(format!(
+                    "Python interpreter → {}",
+                    v.is_empty() ? "auto-detect" : &v
+                )));
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
+
         let mut view = Self {
             category: SettingsCategory::Core,
             config_toml: String::new(),
@@ -183,6 +223,9 @@ impl SettingsView {
             lsp_enabled: true,
             files_show_hidden: false,
             files_respect_gitignore: true,
+            python_interpreter: None,
+            python_auto_detect: true,
+            python_interpreter_input,
             terminal_font_family: None,
             font_target: FontTarget::Editor,
             font_names,
@@ -231,6 +274,20 @@ impl SettingsView {
         self.lsp_enabled = s.lsp.enabled;
         self.files_show_hidden = s.files.show_hidden;
         self.files_respect_gitignore = s.files.respect_gitignore;
+        self.python_interpreter = s
+            .python
+            .interpreter
+            .clone()
+            .filter(|i| !i.trim().is_empty());
+        self.python_auto_detect = s.python.auto_detect;
+        // Mirror the interpreter path into the input field when it differs
+        // (avoids clobbering the caret while the user is typing).
+        let py_val = self.python_interpreter.clone().unwrap_or_default();
+        let current = self.python_interpreter_input.read(cx).value().to_string();
+        if current != py_val {
+            self.python_interpreter_input
+                .update(cx, |inp, cx| inp.set_value(py_val, cx));
+        }
         cx.notify();
     }
 
@@ -258,6 +315,8 @@ impl SettingsView {
             lsp_enabled: self.lsp_enabled,
             files_show_hidden: self.files_show_hidden,
             files_respect_gitignore: self.files_respect_gitignore,
+            python_interpreter: self.python_interpreter.clone(),
+            python_auto_detect: self.python_auto_detect,
         }
     }
 
@@ -519,6 +578,12 @@ impl Render for SettingsView {
                 "LSP & Language Daemons",
                 "4 up",
                 SettingsCategory::Lsp,
+            ),
+            (
+                "",
+                "Python Interpreter & Run",
+                "Py",
+                SettingsCategory::Python,
             ),
             (
                 "SURFACE & SYSTEM",
@@ -1706,6 +1771,90 @@ impl Render for SettingsView {
                 .child(info_row(
                     "Diagnostics Underline Severity",
                     "Subtle Undercurl with Margin Dot",
+                    &theme,
+                ))
+                .into_any_element(),
+
+            // ───────────────────────── Python IDE ─────────────────────────
+            SettingsCategory::Python => div()
+                .id("set-python-scroll")
+                .flex_1()
+                .min_h_0()
+                .h_full()
+                .pr(px(8.0))
+                .pb(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .overflow_hidden()
+                .track_scroll(&self.scroll_handle)
+                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+                    let dy = match event.delta {
+                        ScrollDelta::Lines(pt) => pt.y * 24.0,
+                        ScrollDelta::Pixels(pt) => f32::from(pt.y),
+                    };
+                    let cur = this.scroll_handle.offset();
+                    this.scroll_handle.set_offset(gpui::Point {
+                        x: cur.x,
+                        y: cur.y + px(dy),
+                    });
+                    cx.notify();
+                }))
+                .child(section_head(
+                    "Python Interpreter",
+                    "Pick the interpreter used to run files, the REPL, pip, and ruff.",
+                    "[python]",
+                    &theme,
+                ))
+                .child(
+                    toggle_card(
+                        "python-auto-detect",
+                        "Auto-detect Interpreter",
+                        "Prefer the project virtualenv (.venv / venv), then python3 on PATH.",
+                        self.python_auto_detect,
+                        &theme,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.python_auto_detect = !this.python_auto_detect;
+                        cx.emit(SettingsViewEvent::SettingsChanged);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    div()
+                        .p(px(16.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_panel)
+                        .border_1()
+                        .border_color(Theme::with_alpha(theme.border_strong, 0.4))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text)
+                                .child("Interpreter Path"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .child(
+                                    "Absolute path to a Python executable. Leave empty to auto-detect.",
+                                ),
+                        )
+                        .child(self.python_interpreter_input.clone()),
+                )
+                .child(info_row(
+                    "Run Command",
+                    "python <run_args> <file>  ·  Ctrl+R to run",
+                    &theme,
+                ))
+                .child(info_row(
+                    "REPL / Tooling",
+                    "python -i  ·  ruff check|format  ·  python -m pip install",
                     &theme,
                 ))
                 .into_any_element(),

@@ -34,6 +34,7 @@ use blur_ui::{
     badge, button, icon, kbd, list_row, notification_toast, section_label, status_item, BadgeTone,
     ButtonVariant, NotificationItem, NotificationLevel, TextInput, TextInputEvent,
 };
+use blur_utils::python::{self, Interpreter, PythonProject};
 use blur_workspace::{list_dir, ListOptions};
 use gpui::{
     div, prelude::*, px, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontWeight,
@@ -42,6 +43,7 @@ use gpui::{
 
 use crate::views::file_finder::{FileFinderEvent, FileFinderView, FinderMode};
 use crate::views::lsp_view::LspView;
+use crate::views::python_view::{PythonAction, PythonView, PythonViewEvent};
 use crate::views::settings_view::{SettingsPatch, SettingsView, SettingsViewEvent};
 use crate::views::terminal_view::{TerminalEvent, TerminalProfile, TerminalView};
 use crate::views::theme_studio_view::{ThemeStudioEvent, ThemeStudioView};
@@ -53,6 +55,7 @@ use crate::views::viewer_pane;
 pub enum WorkspaceMode {
     Editor,
     FileFinder,
+    Python,
     ProtocolsLsp,
     Utilities,
     Theme,
@@ -123,10 +126,15 @@ pub struct AppShell {
     // Sub-views
     file_finder: Entity<FileFinderView>,
     lsp_view: Entity<LspView>,
+    python_view: Entity<PythonView>,
     utilities_view: Entity<UtilitiesView>,
     theme_studio_view: Entity<ThemeStudioView>,
     settings_view: Entity<SettingsView>,
     terminal_view: Option<Entity<TerminalView>>,
+
+    // Python IDE context
+    python_interpreter: Option<Interpreter>,
+    python_project: Option<PythonProject>,
     /// Wheel-scroll handle for the sidebar directory tree.
     tree_handle: ScrollHandle,
 
@@ -282,6 +290,22 @@ impl AppShell {
 
         let lsp_view = cx.new(|cx| LspView::new(lsp_manager.clone(), &workspace_root, cx));
         let utilities_view = cx.new(UtilitiesView::new);
+
+        // ── Python IDE context ──────────────────────────────────────────
+        // Resolve the interpreter (configured → venv → PATH) and detect the
+        // project, then build the Python control panel.
+        let py_settings = config.settings().python.clone();
+        let python_interpreter = python::detect_interpreter(&workspace_root, py_settings.interpreter.as_deref());
+        let python_project = python::detect_project(&workspace_root);
+        let python_view = cx.new(|cx| {
+            PythonView::new(python_interpreter.clone(), python_project.clone(), cx)
+        });
+        cx.subscribe(&python_view, |this, _, ev: &PythonViewEvent, cx| match ev {
+            PythonViewEvent::Action(action) => {
+                this.run_python_action(*action, cx);
+            }
+        })
+        .detach();
         let theme_studio_view = cx.new(ThemeStudioView::new);
         cx.subscribe(&theme_studio_view, |this, _, ev: &ThemeStudioEvent, cx| match ev {
             ThemeStudioEvent::ThemeSelected(name) => {
@@ -450,10 +474,13 @@ impl AppShell {
             cursor_count: 1,
             file_finder,
             lsp_view,
+            python_view,
             utilities_view,
             theme_studio_view,
             settings_view,
             terminal_view: None,
+            python_interpreter,
+            python_project,
             tree_handle: ScrollHandle::new(),
             overlay: OverlayMode::None,
             palette_input,
@@ -1227,6 +1254,11 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 "files.respect_gitignore",
                 toml::Value::Boolean(p.files_respect_gitignore),
             ),
+            (
+                "python.interpreter",
+                toml::Value::String(p.python_interpreter.clone().unwrap_or_default()),
+            ),
+            ("python.auto_detect", toml::Value::Boolean(p.python_auto_detect)),
         ];
         if let Err(err) = self.config.set_user_values(&values) {
             self.push_notification(
@@ -1290,7 +1322,23 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         // Keep the Settings view's TOML inspector in step with the store.
         self.settings_view
             .update(cx, |sv, cx| sv.sync_from_store(&self.config, cx));
+
+        // Re-resolve the Python interpreter/project context for the panel.
+        self.refresh_python_context(cx);
+
         cx.notify();
+    }
+
+    /// Re-detect the Python interpreter & project and push them to the panel.
+    fn refresh_python_context(&mut self, cx: &mut Context<Self>) {
+        let configured = self.config.settings().python.interpreter.clone();
+        let interpreter =
+            python::detect_interpreter(&self.workspace_root, configured.as_deref());
+        let project = python::detect_project(&self.workspace_root);
+        self.python_interpreter = interpreter.clone();
+        self.python_project = project.clone();
+        self.python_view
+            .update(cx, |v, cx| v.set_context(interpreter, project, cx));
     }
 
     /// Switches the whole shell to a different workspace root (Open Folder / Workspace).
@@ -1359,6 +1407,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
         self.maybe_hint_django(cx);
 
         self.mode = WorkspaceMode::Editor;
+        self.refresh_python_context(cx);
         self.push_notification(
             format!("Opened workspace {}", root.display()),
             NotificationLevel::Success,
@@ -1475,6 +1524,144 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             .detach();
             self.terminal_view = Some(tv);
         }
+    }
+
+    // ── Python IDE actions ──────────────────────────────────────────────
+
+    /// Dispatch a Python panel action to the matching runner.
+    fn run_python_action(&mut self, action: PythonAction, cx: &mut Context<Self>) {
+        match action {
+            PythonAction::RunFile => self.python_run_file(cx),
+            PythonAction::Repl => self.python_repl(cx),
+            PythonAction::RuffCheck => self.python_ruff(cx, "check"),
+            PythonAction::RuffFormat => self.python_ruff(cx, "format"),
+            PythonAction::PipInstall => self.python_pip_install(cx),
+        }
+    }
+
+    /// Path of the currently active editor tab, if it has one.
+    fn active_editor_path(&self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let ed = self.tabs.get(self.active_tab).cloned()?;
+        ed.read(cx).path().map(Path::to_path_buf)
+    }
+
+    /// Ensure the terminal is open, write `command` to its PTY, and focus it.
+    fn send_to_terminal(&mut self, command: &str, cx: &mut Context<Self>) {
+        if !self.terminal_visible {
+            self.toggle_terminal_state(cx);
+        }
+        if self.terminal_view.is_some() {
+            if let Some(tv) = &self.terminal_view {
+                tv.update(cx, |t, cx| {
+                    t.write_command(command);
+                    cx.notify();
+                });
+            }
+            self.pending_terminal_focus = true;
+        }
+        cx.notify();
+    }
+
+    /// Run the active `.py` file with the resolved interpreter.
+    fn python_run_file(&mut self, cx: &mut Context<Self>) {
+        let Some(interp) = self.python_interpreter.clone() else {
+            self.push_notification(
+                "No Python interpreter found. Set one in Settings > Python.".to_string(),
+                NotificationLevel::Warning,
+                cx,
+            );
+            return;
+        };
+        let Some(path) = self.active_editor_path(cx) else {
+            self.push_notification(
+                "No active file to run.".to_string(),
+                NotificationLevel::Warning,
+                cx,
+            );
+            return;
+        };
+        if path.extension().and_then(|e| e.to_str()) != Some("py") {
+            self.push_notification(
+                format!("{} is not a Python file.", path.display()),
+                NotificationLevel::Warning,
+                cx,
+            );
+            return;
+        }
+        let mut cmd = shell_quote(&interp.path.to_string_lossy());
+        for arg in &self.config.settings().python.run_args {
+            cmd.push(' ');
+            cmd.push_str(&shell_quote(arg));
+        }
+        cmd.push(' ');
+        cmd.push_str(&shell_quote(&path.to_string_lossy()));
+        // Clear the screen first for a clean run output.
+        self.send_to_terminal(&format!("\x1b[2J\x1b[H{cmd}\n"), cx);
+        self.push_notification(
+            format!(
+                "Running {}",
+                path.file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_else(|| path.to_string_lossy())
+            ),
+            NotificationLevel::Info,
+            cx,
+        );
+    }
+
+    /// Open an interactive Python REPL in the terminal.
+    fn python_repl(&mut self, cx: &mut Context<Self>) {
+        let Some(interp) = self.python_interpreter.clone() else {
+            self.push_notification(
+                "No Python interpreter found. Set one in Settings > Python.".to_string(),
+                NotificationLevel::Warning,
+                cx,
+            );
+            return;
+        };
+        let cmd = format!("{} -i\n", shell_quote(&interp.path.to_string_lossy()));
+        self.send_to_terminal(&cmd, cx);
+        self.push_notification(
+            "Python REPL opened in the terminal.".to_string(),
+            NotificationLevel::Info,
+            cx,
+        );
+    }
+
+    /// Run `ruff <subcommand>` on the active `.py` file or the workspace.
+    fn python_ruff(&mut self, cx: &mut Context<Self>, subcommand: &str) {
+        let target = self
+            .active_editor_path(cx)
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("py"))
+            .map(|p| shell_quote(&p.to_string_lossy()))
+            .unwrap_or_else(|| ".".to_string());
+        let cmd = format!("ruff {subcommand} {target}\n");
+        self.send_to_terminal(&format!("\x1b[2J\x1b[H{cmd}"), cx);
+        self.push_notification(
+            format!("ruff {subcommand} {target}"),
+            NotificationLevel::Info,
+            cx,
+        );
+    }
+
+    /// Start `pip install` with the resolved interpreter, leaving the prompt
+    /// open so the user can type a package name and press Enter.
+    fn python_pip_install(&mut self, cx: &mut Context<Self>) {
+        let Some(interp) = self.python_interpreter.clone() else {
+            self.push_notification(
+                "No Python interpreter found. Set one in Settings > Python.".to_string(),
+                NotificationLevel::Warning,
+                cx,
+            );
+            return;
+        };
+        let cmd = format!("{} -m pip install ", shell_quote(&interp.path.to_string_lossy()));
+        self.send_to_terminal(&cmd, cx);
+        self.push_notification(
+            "Type a package name and press Enter to install.".to_string(),
+            NotificationLevel::Info,
+            cx,
+        );
     }
 
     fn open_overlay(&mut self, mode: OverlayMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -1938,6 +2125,7 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
                 self.palette_idx = 0;
             }
             "workspace.view_editor" => self.mode = WorkspaceMode::Editor,
+            "workspace.view_python" => self.mode = WorkspaceMode::Python,
             "workspace.file_finder" => {
                 self.mode = WorkspaceMode::FileFinder;
                 self.file_finder.update(cx, |ff, cx| {
@@ -2012,6 +2200,15 @@ impl<T> ProtocolHandler<T> where T: Stream + Send + Sync + 'static {\n\
             }
             "editor.reset_font_size" => self.set_font_size(13.5, cx),
             "workspace.quit" => cx.quit(),
+            "python.view" => {
+                self.mode = WorkspaceMode::Python;
+                cx.notify();
+            }
+            "python.run_file" => self.python_run_file(cx),
+            "python.repl" => self.python_repl(cx),
+            "python.ruff_check" => self.python_ruff(cx, "check"),
+            "python.ruff_format" => self.python_ruff(cx, "format"),
+            "python.pip_install" => self.python_pip_install(cx),
             "python.install_django_stubs" => {
                 self.install_django_stubs(cx);
             }
@@ -2182,9 +2379,13 @@ impl AppShell {
             }
             // View switching (the dock used to provide these; keep them on
             // the keyboard now that the dock is gone):
-            //   Ctrl+1 Editor · Ctrl+3 LSP · Ctrl+4 Utilities · Ctrl+5 Settings
+            //   Ctrl+1 Editor · Ctrl+2 Python · Ctrl+3 LSP · Ctrl+4 Utilities · Ctrl+5 Settings
             "1" => {
                 self.mode = WorkspaceMode::Editor;
+                cx.notify();
+            }
+            "2" => {
+                self.mode = WorkspaceMode::Python;
                 cx.notify();
             }
             "3" => {
@@ -2198,6 +2399,10 @@ impl AppShell {
             "5" => {
                 self.mode = WorkspaceMode::Settings;
                 cx.notify();
+            }
+            // Ctrl+R runs the active Python file.
+            "r" => {
+                self.python_run_file(cx);
             }
             "q" => {
                 cx.quit();
@@ -2268,6 +2473,12 @@ impl Render for AppShell {
         } else {
             ("plain".into(), "NORMAL", false)
         };
+        // In the Python panel, surface the panel as the active mode label.
+        let active_mode_label = if self.mode == WorkspaceMode::Python {
+            "PYTHON".to_string()
+        } else {
+            active_mode_label
+        };
 
         let ui_cfg = self.config.settings().ui.clone();
         let workspace_name = self
@@ -2300,6 +2511,7 @@ impl Render for AppShell {
         // nav target; the active icon is tinted with the accent and gets a
         // soft highlight, inactive icons are muted with a hover state.
         let rail_active_files = self.sidebar_visible && self.mode == WorkspaceMode::Editor;
+        let rail_active_python = self.mode == WorkspaceMode::Python;
         let rail_active_search = self.mode == WorkspaceMode::FileFinder;
         let rail_active_terminal = self.terminal_visible;
         let rail_active_settings = self.mode == WorkspaceMode::Settings;
@@ -2342,6 +2554,13 @@ impl Render for AppShell {
                         if this.mode != WorkspaceMode::Editor {
                             this.mode = WorkspaceMode::Editor;
                         }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                rail_btn("rail-python", "play", rail_active_python, theme.success)
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.mode = WorkspaceMode::Python;
                         cx.notify();
                     })),
             )
@@ -2886,6 +3105,7 @@ impl Render for AppShell {
         };
         let center_view = match self.mode {
             WorkspaceMode::Editor | WorkspaceMode::FileFinder => editor_view,
+            WorkspaceMode::Python => self.python_view.clone().into_any_element(),
             WorkspaceMode::ProtocolsLsp => self.lsp_view.clone().into_any_element(),
             WorkspaceMode::Utilities => self.utilities_view.clone().into_any_element(),
             WorkspaceMode::Theme => self.theme_studio_view.clone().into_any_element(),
@@ -3335,6 +3555,23 @@ impl Render for AppShell {
             .into_any_element();
 
         // ── Status bar ─────────────────────────────────────────────────────
+        // Python context chip: interpreter + project when a Python project is
+        // detected (or an interpreter is available), shown in the status bar.
+        let python_status: Option<(String, gpui::Hsla)> = match (
+            &self.python_interpreter,
+            &self.python_project,
+        ) {
+            (Some(interp), Some(proj)) => Some((
+                format!("\u{1f40d} {} \u{00b7} {}", interp.display_name(), proj.name),
+                theme.success,
+            )),
+            (Some(interp), None) => Some((
+                format!("\u{1f40d} {}", interp.display_name()),
+                theme.accent_secondary,
+            )),
+            _ => None,
+        };
+
         let status_bar_el = div()
             .id("status-bar")
             .w_full()
@@ -3350,6 +3587,12 @@ impl Render for AppShell {
             .child(status_item(active_mode_label.clone(), theme.text_secondary))
             .child(status_item(active_lang.clone(), theme.text_muted))
             .child(status_item(cursor_pos_text.clone(), theme.text_muted))
+            .children(
+                python_status
+                    .map(|(text, color)| status_item(text, color))
+                    .into_iter()
+                    .collect::<Vec<_>>(),
+            )
             .child(
                 div()
                     .flex_1()
@@ -3599,9 +3842,15 @@ fn command_icon(id: &str, category: &str, theme: &Theme) -> (&'static str, gpui:
         "workspace.open_settings" | "workspace.view_settings" => ("settings", theme.text_muted),
         "workspace.zen_mode" => ("focus", theme.text_secondary),
         "workspace.view_editor" => ("code", theme.accent),
+        "workspace.view_python" => ("play", theme.success),
         "workspace.view_lsp" => ("plug", theme.success),
         "workspace.view_utilities" => ("wrench", theme.warning),
         "workspace.quit" => ("x", theme.error),
+        "python.run_file" | "python.repl" => ("play", theme.success),
+        "python.ruff_check" | "python.ruff_format" => ("braces", theme.accent_secondary),
+        "python.pip_install" => ("file-plus", theme.accent_secondary),
+        "python.install_django_stubs" => ("plug", theme.warning),
+        "python.view" => ("play", theme.success),
         "editor.increase_font_size" | "editor.decrease_font_size" | "editor.reset_font_size" => {
             ("type", theme.accent)
         }
@@ -3790,7 +4039,21 @@ fn render_modal_shell(
                                 .child(kbd("esc", theme))
                                 .child("dismiss"),
                         )
-                        .child(format!("{} actions", row_count)),
+                                .child(format!("{} actions", row_count)),
                 ),
         )
+}
+
+/// Quote a string for safe use in a POSIX shell command line.
+///
+/// Wraps in single quotes and escapes embedded single quotes when the value
+/// contains characters that the shell would otherwise interpret.
+fn shell_quote(s: &str) -> String {
+    if s.chars()
+        .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '$' | '`' | '\\' | '|' | '&' | ';' | '<' | '>'))
+    {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    } else {
+        s.to_string()
+    }
 }

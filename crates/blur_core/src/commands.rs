@@ -68,6 +68,7 @@ impl CommandRegistry {
             ("workspace.theme_selector", "Select Theme", "Workspace"),
             ("workspace.zen_mode", "Toggle Zen Mode", "Workspace"),
             ("workspace.view_editor", "Show Editor View", "Workspace"),
+            ("workspace.view_python", "Show Python View", "Workspace"),
             ("workspace.view_lsp", "Show LSP View", "Workspace"),
             ("workspace.view_utilities", "Show Utilities View", "Workspace"),
             ("workspace.view_settings", "Show Settings View", "Workspace"),
@@ -121,6 +122,12 @@ impl CommandRegistry {
             ("task.run", "Run Task", "Tasks"),
             ("task.run_test", "Run Test", "Tasks"),
             // Python / Django
+            ("python.view", "Show Python View", "Python"),
+            ("python.run_file", "Run Python File", "Python"),
+            ("python.repl", "Open Python REPL", "Python"),
+            ("python.ruff_check", "Ruff: Check", "Python"),
+            ("python.ruff_format", "Ruff: Format", "Python"),
+            ("python.pip_install", "Pip Install…", "Python"),
             ("python.install_django_stubs", "Install django-stubs (Django types)", "Python"),
         ];
 
