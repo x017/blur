@@ -8,6 +8,18 @@ use gpui::{
     div, prelude::*, px, AnyElement, Div, ElementId, FontWeight, Hsla, SharedString, Stateful,
 };
 
+/// A Lucide icon rendered as a tinted monochrome SVG.
+///
+/// `name` maps to the bundled asset `icons/<name>.svg` (see
+/// `crates/blur/assets/icons`); `color` tints the whole glyph.
+pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
+    gpui::svg()
+        .path(format!("icons/{name}.svg"))
+        .w(px(size))
+        .h(px(size))
+        .text_color(color)
+}
+
 /// Visual variants for Blur buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -169,7 +181,7 @@ pub fn list_row(id: impl Into<ElementId>, active: bool, theme: &Theme) -> Statef
 
     if active {
         base.border_color(theme.accent)
-            .bg(theme.surface_elevated)
+            .bg(Theme::with_alpha(theme.accent, 0.16))
             .text_color(theme.text)
     } else {
         base.border_color(gpui::transparent_black())

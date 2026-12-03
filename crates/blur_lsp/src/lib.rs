@@ -6,12 +6,14 @@
 //! can be driven from any executor.
 
 pub mod client;
+pub mod django;
 pub mod manager;
 pub mod presets;
 pub mod protocol;
 pub mod transport;
 
 pub use client::{LspClient, LspEvent, ServerInfo, ServerStatus, WireDirection, WireFrame};
+pub use django::{detect_django, django_stubs_installed, find_project_venv, venv_python};
 pub use lsp_types::{
     self, CodeActionOrCommand, CompletionItem, Diagnostic, Hover, Location, MessageType, Position,
     Range, ServerCapabilities, SymbolKind, TextDocumentContentChangeEvent, TextEdit, Uri,

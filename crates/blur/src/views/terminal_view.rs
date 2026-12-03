@@ -6,9 +6,9 @@ use std::time::Duration;
 use blur_terminal::{encode_key, TermColor, Terminal, TerminalOptions};
 use blur_theme::Theme;
 use gpui::{
-    div, prelude::*, px, rgb, ClipboardItem, Context, FocusHandle, Focusable, FontStyle,
-    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta, ScrollWheelEvent,
-    Window,
+    div, prelude::*, px, rgb, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
+    FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, ScrollDelta,
+    ScrollWheelEvent, Window,
 };
 
 /// A native GPUI terminal emulator view.
@@ -17,6 +17,12 @@ pub struct TerminalView {
     terminal: Option<Terminal>,
     cwd: PathBuf,
     error: Option<String>,
+    /// Typeface override pushed from Settings (None = theme mono font).
+    font_family: Option<String>,
+    /// Cell size in points pushed from Settings (12.0 until first push).
+    font_size: f32,
+    /// Shell profile used the next time a PTY is spawned.
+    profile: TerminalProfile,
 }
 
 impl Focusable for TerminalView {
@@ -25,20 +31,57 @@ impl Focusable for TerminalView {
     }
 }
 
+/// Shell configuration used for newly spawned PTYs (`terminal.shell` / `args` / `env`).
+#[derive(Clone, Default)]
+pub struct TerminalProfile {
+    pub shell: Option<String>,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Events emitted by [`TerminalView`].
+#[derive(Debug, Clone)]
+pub enum TerminalEvent {
+    /// A primary-modifier keystroke the terminal did not handle, forwarded to
+    /// the shell so global shortcuts (Ctrl+K palette, etc.) work while the
+    /// terminal holds focus.
+    GlobalShortcut {
+        key: String,
+        shift: bool,
+        alt: bool,
+        ctrl: bool,
+    },
+}
+
+impl EventEmitter<TerminalEvent> for TerminalView {}
+
 impl TerminalView {
-    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(cwd: PathBuf, profile: TerminalProfile, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             focus_handle: cx.focus_handle(),
             terminal: None,
             cwd,
             error: None,
+            font_family: None,
+            font_size: 12.0,
+            profile,
         };
         this.spawn_shell(cx);
         this
     }
 
+    /// Typeface + cell size pushed by the app shell on settings changes.
+    pub fn set_font(&mut self, family: String, size: f32, cx: &mut Context<Self>) {
+        self.font_family = Some(family);
+        self.font_size = size.max(6.0);
+        cx.notify();
+    }
+
     pub fn spawn_shell(&mut self, cx: &mut Context<Self>) {
         let opts = TerminalOptions {
+            shell: self.profile.shell.clone(),
+            args: self.profile.args.clone(),
+            env: self.profile.env.clone(),
             cwd: Some(self.cwd.clone()),
             cols: 120,
             rows: 16,
@@ -48,7 +91,9 @@ impl TerminalView {
             Ok(term) => {
                 self.terminal = Some(term);
                 self.error = None;
-                // Poll terminal snapshot at ~30fps while alive
+                // Poll terminal snapshot at ~30fps while alive. When the shell
+                // exits, drop the dead terminal so the view shows "Terminal
+                // closed." instead of a frozen, cursorless buffer.
                 cx.spawn(async move |this, cx| {
                     loop {
                         cx.background_executor()
@@ -57,7 +102,14 @@ impl TerminalView {
                         let keep_going = this
                             .update(cx, |view, cx| {
                                 cx.notify();
-                                view.terminal.as_ref().map(|t| t.is_alive()).unwrap_or(false)
+                                match view.terminal.as_ref() {
+                                    Some(t) if t.is_alive() => true,
+                                    Some(_) => {
+                                        view.terminal = None;
+                                        false
+                                    }
+                                    None => false,
+                                }
                             })
                             .unwrap_or(false);
                         if !keep_going {
@@ -83,6 +135,19 @@ impl TerminalView {
         self.terminal.as_ref().map(|t| t.is_alive()).unwrap_or(false)
     }
 
+    /// Write a raw command (with trailing newline) to the PTY, as if typed.
+    /// Used by Python IDE actions (Run File, REPL, Ruff, Pip) to drive the
+    /// integrated terminal. Returns `false` when no terminal is spawned.
+    pub fn write_command(&mut self, command: &str) -> bool {
+        match &self.terminal {
+            Some(term) if term.is_alive() => {
+                term.write(command.as_bytes());
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(term) = &self.terminal else { return };
         let ks = &event.keystroke;
@@ -96,6 +161,19 @@ impl TerminalView {
                 term.paste(&text);
                 cx.notify();
             }
+            return;
+        }
+
+        // Forward shell global shortcuts (palette, finder, scale, quit) to the
+        // shell instead of writing them to the PTY.
+        let primary_mod = ks.modifiers.control || ks.modifiers.platform;
+        if primary_mod && is_shell_global_key(&ks.key) {
+            cx.emit(TerminalEvent::GlobalShortcut {
+                key: ks.key.clone(),
+                shift: ks.modifiers.shift,
+                alt: ks.modifiers.alt,
+                ctrl: true,
+            });
             return;
         }
 
@@ -169,6 +247,15 @@ impl TerminalView {
     }
 }
 
+/// Keys the app shell handles globally with a primary modifier. The terminal
+/// forwards these to the shell instead of sending them to the PTY.
+fn is_shell_global_key(key: &str) -> bool {
+    matches!(
+        key,
+        "k" | "n" | "o" | "p" | "f" | "b" | "`" | "," | "q" | "=" | "+" | "-" | "0"
+    )
+}
+
 fn resolve_term_color(color: TermColor, theme: &Theme, is_bg: bool) -> Hsla {
     match color {
         TermColor::Default => {
@@ -218,6 +305,10 @@ impl Render for TerminalView {
                 .into_any_element()
         } else if let Some(term) = &self.terminal {
             let snap = term.snapshot();
+            let cell = self.font_size;
+            // Row height in points; captured before the inner cell loop, where
+            // the loop variable `cell` shadows the font-size with a `&TermCell`.
+            let row_h = cell * 1.35;
             let mut rows = Vec::with_capacity(snap.lines.len());
 
             for (row_idx, row) in snap.lines.iter().enumerate() {
@@ -241,12 +332,57 @@ impl Render for TerminalView {
                         resolve_term_color(cell.fg, &theme, false),
                         resolve_term_color(cell.bg, &theme, true),
                     );
-                    if cell.inverse || is_cursor {
+                    if cell.inverse {
                         std::mem::swap(&mut fg, &mut bg);
-                        if is_cursor {
-                            bg = theme.term_cursor;
-                            fg = theme.on_accent;
+                    }
+
+                    // A focused cursor cell is drawn as a thin vertical caret
+                    // bar overlaid on the character (not an inverted block), so
+                    // the caret is always visible regardless of cell content.
+                    if is_cursor {
+                        // Flush the run accumulated before the cursor cell.
+                        if !cur_text.is_empty() {
+                            runs.push(
+                                div()
+                                    .when(cur_bg != theme.term_bg, |d| d.bg(cur_bg))
+                                    .text_color(cur_fg)
+                                    .when(cur_bold, |d| d.font_weight(FontWeight::BOLD))
+                                    .when(cur_italic, |d| d.italic())
+                                    .child(std::mem::take(&mut cur_text)),
+                            );
                         }
+                        runs.push(
+                            div()
+                                .relative()
+                                .h(px(row_h))
+                                .flex()
+                                .items_center()
+                                // The character renders first so the caret bar
+                                // (painted after) sits on top of its left edge.
+                                .child(
+                                    div()
+                                        .text_color(fg)
+                                        .when(cell.bold, |d| d.font_weight(FontWeight::BOLD))
+                                        .when(cell.italic, |d| d.italic())
+                                        .child(cell.ch.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(px(0.0))
+                                        .top(px(0.0))
+                                        .bottom(px(0.0))
+                                        .w(px(2.0))
+                                        .bg(theme.term_cursor),
+                                ),
+                        );
+                        // Reset run state so the next cell starts a fresh run.
+                        cur_text.clear();
+                        cur_fg = fg;
+                        cur_bg = bg;
+                        cur_bold = cell.bold;
+                        cur_italic = cell.italic;
+                        continue;
                     }
 
                     if !cur_text.is_empty()
@@ -292,10 +428,10 @@ impl Render for TerminalView {
                 rows.push(
                     div()
                         .w_full()
-                        .h(px(16.0))
+                        .h(px(cell * 1.35))
                         .flex()
                         .items_center()
-                        .text_size(px(12.0))
+                        .text_size(px(cell))
                         .children(runs),
                 );
             }
@@ -325,7 +461,12 @@ impl Render for TerminalView {
             .id("terminal-surface")
             .size_full()
             .bg(theme.term_bg)
-            .font_family(theme.mono_font.clone())
+            .font_family(
+                self.font_family
+                    .clone()
+                    .filter(|f| !f.trim().is_empty())
+                    .unwrap_or_else(|| theme.mono_font.clone()),
+            )
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
